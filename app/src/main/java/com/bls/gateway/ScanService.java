@@ -106,11 +106,22 @@ public class ScanService extends Service {
     }
 
     private void startBleScan() {
-        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) {
-            Log.e(TAG, "蓝牙未开启");
-            updateNotification("蓝牙未开启");
+        // 每次启动重新获取适配器，避免 onCreate 时蓝牙未就绪
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        if (bm != null) {
+            bluetoothAdapter = bm.getAdapter();
+        }
+        if (bluetoothAdapter == null) {
+            Log.e(TAG, "蓝牙适配器不可用");
+            updateNotification("蓝牙适配器不可用，请检查蓝牙");
             return;
         }
+        if (!bluetoothAdapter.isEnabled()) {
+            Log.e(TAG, "蓝牙未开启");
+            updateNotification("蓝牙未开启，请在设置中打开蓝牙");
+            return;
+        }
+        bleScanner = bluetoothAdapter.getBluetoothLeScanner();
         if (bleScanner == null) {
             Log.e(TAG, "BLE 扫描器不可用");
             updateNotification("BLE 扫描器不可用");
@@ -131,10 +142,23 @@ public class ScanService extends Service {
 
                 // 放入批量缓冲（同 mac 取最新）
                 batchBuffer.put(address, new ScanItem(address, name, rssi, ts));
+
+                Log.d(TAG, "扫描到设备: " + address + " RSSI=" + rssi + " name=" + name);
+            }
+
+            @Override
+            public void onScanFailed(int errorCode) {
+                Log.e(TAG, "扫描失败，错误码: " + errorCode);
+                updateNotification("扫描失败，错误码: " + errorCode);
             }
         };
 
-        bleScanner.startScan(scanCallback);
+        // 设置扫描参数：低延迟模式，不设过滤器（扫所有BLE设备）
+        ScanSettings settings = new ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build();
+
+        bleScanner.startScan(null, settings, scanCallback);
         Log.d(TAG, "BLE 扫描已启动");
         updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
     }
