@@ -18,33 +18,55 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class ScanService extends Service {
 
     private static final String TAG = "BLS-Scan";
     private static final String CHANNEL_ID = "bls_scan_channel";
     private static final int NOTIFICATION_ID = 1001;
-    private static final String SERVER_URL = "http://192.168.1.200:8080";
+    private static final long BATCH_INTERVAL_MS = 3000;   // 批量上报间隔 3s
+    private static final long HEARTBEAT_INTERVAL_MS = 15000; // 心跳 15s
+
+    private String serverUrl = "http://192.168.1.200:8080";
+    private String gatewayId = "gw_android";
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
     private ScanCallback scanCallback;
-    private ExecutorService executor;
+    private ScheduledExecutorService scheduler;
     private PowerManager.WakeLock wakeLock;
 
     private int scanCount = 0;
     private final Map<String, Long> deviceMap = new ConcurrentHashMap<>();
+    // 批量缓冲：mac → ScanItem
+    private final Map<String, ScanItem> batchBuffer = new ConcurrentHashMap<>();
+
+    static class ScanItem {
+        String mac;
+        String name;
+        int rssi;
+        long ts;
+        ScanItem(String mac, String name, int rssi, long ts) {
+            this.mac = mac; this.name = name; this.rssi = rssi; this.ts = ts;
+        }
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
         Log.d(TAG, "ScanService 创建");
 
-        executor = Executors.newSingleThreadExecutor();
+        scheduler = Executors.newScheduledThreadPool(2);
 
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm != null) {
@@ -60,18 +82,38 @@ public class ScanService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "ScanService 启动");
+        if (intent != null) {
+            serverUrl = intent.getStringExtra("server_url");
+            gatewayId = intent.getStringExtra("gateway_id");
+        }
+        if (serverUrl == null || serverUrl.isEmpty()) serverUrl = "http://192.168.1.200:8080";
+        if (gatewayId == null || gatewayId.isEmpty()) gatewayId = "gw_android";
+
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
         startBleScan();
+        startBatchReport();
+        startHeartbeat();
+
+        // 持续 WakeLock，防止休眠
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BLS:WakeLock");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire(); // 持续持有
+        }
+
         return START_STICKY;
     }
 
     private void startBleScan() {
         if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) {
             Log.e(TAG, "蓝牙未开启");
+            updateNotification("蓝牙未开启");
             return;
         }
         if (bleScanner == null) {
             Log.e(TAG, "BLE 扫描器不可用");
+            updateNotification("BLE 扫描器不可用");
             return;
         }
 
@@ -82,62 +124,101 @@ public class ScanService extends Service {
                 String name = result.getDevice().getName();
                 if (name == null) name = "未知设备";
                 int rssi = result.getRssi();
+                long ts = System.currentTimeMillis();
 
-                deviceMap.put(address, System.currentTimeMillis());
+                deviceMap.put(address, ts);
                 scanCount++;
 
-                // 上报到服务端
-                executor.execute(() -> reportToServer(address, name, rssi));
+                // 放入批量缓冲（同 mac 取最新）
+                batchBuffer.put(address, new ScanItem(address, name, rssi, ts));
             }
         };
 
         bleScanner.startScan(scanCallback);
         Log.d(TAG, "BLE 扫描已启动");
-
-        // 获取 WakeLock 防止休眠
-        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BLS:WakeLock");
-            wakeLock.acquire(10 * 60 * 1000L); // 10 分钟
-        }
+        updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
     }
 
-    private void reportToServer(String address, String name, int rssi) {
+    /** 批量上报：每 3s 将缓冲区数据打包 POST /api/scan */
+    private void startBatchReport() {
+        scheduler.scheduleAtFixedRate(() -> {
+            if (batchBuffer.isEmpty()) return;
+            List<ScanItem> items = new ArrayList<>(batchBuffer.values());
+            batchBuffer.clear();
+            reportBatch(items);
+        }, BATCH_INTERVAL_MS, BATCH_INTERVAL_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** 心跳：每 15s POST /api/gateway/register */
+    private void startHeartbeat() {
+        scheduler.scheduleAtFixedRate(() -> {
+            try {
+                URL url = new URL(serverUrl + "/api/gateway/register");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                String json = String.format(
+                    "{\"gateway_id\":\"%s\",\"name\":\"%s\"}",
+                    gatewayId, "安卓网关-" + gatewayId
+                );
+                conn.getOutputStream().write(json.getBytes());
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                Log.d(TAG, "心跳: " + code);
+            } catch (Exception e) {
+                Log.e(TAG, "心跳失败: " + e.getMessage());
+            }
+        }, 2000, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** 批量上报到 /api/scan */
+    private void reportBatch(List<ScanItem> items) {
         try {
-            java.net.URL url = new java.net.URL(SERVER_URL + "/api/ble/report");
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            URL url = new URL(serverUrl + "/api/scan");
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setDoOutput(true);
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
 
-            String json = String.format(
-                "{\"mac\":\"%s\",\"name\":\"%s\",\"rssi\":%d,\"timestamp\":%d}",
-                address, name, rssi, System.currentTimeMillis()
-            );
-            conn.getOutputStream().write(json.getBytes());
+            // 构建批量 JSON: {gateway_id, items:[{mac,rssi,ts}]}
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"gateway_id\":\"").append(gatewayId).append("\",\"items\":[");
+            for (int i = 0; i < items.size(); i++) {
+                ScanItem it = items.get(i);
+                if (i > 0) sb.append(",");
+                sb.append("{\"mac\":\"").append(it.mac)
+                  .append("\",\"rssi\":").append(it.rssi)
+                  .append(",\"ts\":").append(it.ts).append("}");
+            }
+            sb.append("]}");
+
+            OutputStream os = conn.getOutputStream();
+            os.write(sb.toString().getBytes());
+            os.flush();
+            os.close();
+
             int code = conn.getResponseCode();
             conn.disconnect();
-
-            Log.d(TAG, "上报结果: " + code + " " + address);
+            Log.d(TAG, "批量上报 " + items.size() + " 条: " + code);
+            updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备 · 上报 " + items.size() + " 条");
         } catch (Exception e) {
-            Log.e(TAG, "上报失败: " + e.getMessage());
+            Log.e(TAG, "批量上报失败: " + e.getMessage());
         }
     }
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID,
-                "BLS 扫描服务",
-                NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID, "BLS 扫描服务", NotificationManager.IMPORTANCE_LOW
             );
             channel.setDescription("蓝牙网关扫描服务");
             NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) {
-                nm.createNotificationChannel(channel);
-            }
+            if (nm != null) nm.createNotificationChannel(channel);
         }
     }
 
@@ -150,6 +231,13 @@ public class ScanService extends Service {
             .build();
     }
 
+    private void updateNotification(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, buildNotification(text));
+        }
+    }
+
     @Override
     public void onDestroy() {
         super.onDestroy();
@@ -160,8 +248,8 @@ public class ScanService extends Service {
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
         }
-        if (executor != null) {
-            executor.shutdown();
+        if (scheduler != null) {
+            scheduler.shutdownNow();
         }
     }
 
