@@ -12,6 +12,7 @@ import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
+import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -111,24 +112,44 @@ public class ScanService extends Service {
     private void startBleScan() {
         // 每次启动重新获取适配器，避免 onCreate 时蓝牙未就绪
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm != null) {
-            bluetoothAdapter = bm.getAdapter();
+        if (bm == null) {
+            Log.e(TAG, "BluetoothManager 不可用");
+            updateNotification("蓝牙服务不可用，请检查系统蓝牙");
+            return;
         }
+        bluetoothAdapter = bm.getAdapter();
         if (bluetoothAdapter == null) {
             Log.e(TAG, "蓝牙适配器不可用");
-            updateNotification("蓝牙适配器不可用，请检查蓝牙");
+            updateNotification("蓝牙适配器不可用，请检查蓝牙硬件");
             return;
         }
+        Log.d(TAG, "蓝牙适配器状态: enabled=" + bluetoothAdapter.isEnabled()
+            + " state=" + bluetoothAdapter.getState());
+
         if (!bluetoothAdapter.isEnabled()) {
-            Log.e(TAG, "蓝牙未开启");
-            updateNotification("蓝牙未开启，请在设置中打开蓝牙");
+            Log.e(TAG, "蓝牙未开启，尝试启用...");
+            // 尝试启用蓝牙
+            Intent enableBtIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
+            enableBtIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(enableBtIntent);
+            // 延迟重试
+            scanRetryCount++;
+            scheduler.schedule(this::startBleScan, 3, TimeUnit.SECONDS);
             return;
         }
+
         bleScanner = bluetoothAdapter.getBluetoothLeScanner();
         if (bleScanner == null) {
-            Log.e(TAG, "BLE 扫描器不可用");
-            updateNotification("BLE 扫描器不可用");
+            Log.e(TAG, "BLE 扫描器不可用（可能蓝牙未完全就绪）");
+            updateNotification("BLE 扫描器不可用，3s 后重试...");
+            scanRetryCount++;
+            scheduler.schedule(this::startBleScan, 3, TimeUnit.SECONDS);
             return;
+        }
+
+        // 先停掉旧回调再启动新扫描
+        if (scanCallback != null) {
+            try { bleScanner.stopScan(scanCallback); } catch (Exception ignored) {}
         }
 
         scanCallback = new ScanCallback() {
@@ -150,6 +171,24 @@ public class ScanService extends Service {
             }
 
             @Override
+            public void onBatchScanResults(List<ScanResult> results) {
+                Log.d(TAG, "批量扫描结果: " + results.size() + " 个设备");
+                for (ScanResult result : results) {
+                    String address = result.getDevice().getAddress();
+                    String name = result.getDevice().getName();
+                    if (name == null) name = "未知设备";
+                    int rssi = result.getRssi();
+                    long ts = System.currentTimeMillis();
+
+                    deviceMap.put(address, ts);
+                    scanCount++;
+                    batchBuffer.put(address, new ScanItem(address, name, rssi, ts));
+
+                    Log.d(TAG, "批量扫描到设备: " + address + " RSSI=" + rssi + " name=" + name);
+                }
+            }
+
+            @Override
             public void onScanFailed(int errorCode) {
                 Log.e(TAG, "扫描失败，错误码: " + errorCode + "，重试 " + scanRetryCount + "/" + MAX_SCAN_RETRIES);
                 updateNotification("扫描失败，错误码: " + errorCode + "，重试中...");
@@ -158,7 +197,7 @@ public class ScanService extends Service {
                     scanRetryCount++;
                     scheduler.schedule(() -> {
                         if (bleScanner != null && scanCallback != null) {
-                            bleScanner.stopScan(scanCallback);
+                            try { bleScanner.stopScan(scanCallback); } catch (Exception ignored) {}
                         }
                         startBleScan();
                     }, 2000, TimeUnit.MILLISECONDS);
@@ -171,11 +210,17 @@ public class ScanService extends Service {
         // 设置扫描参数：低延迟模式，不设过滤器（扫所有BLE设备）
         ScanSettings settings = new ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setReportDelay(0)  // 立即回调，不批量延迟
             .build();
 
-        bleScanner.startScan(null, settings, scanCallback);
-        Log.d(TAG, "BLE 扫描已启动");
-        updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
+        try {
+            bleScanner.startScan(null, settings, scanCallback);
+            Log.d(TAG, "BLE 扫描已启动 (scanMode=LOW_LATENCY, reportDelay=0)");
+            updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
+        } catch (Exception e) {
+            Log.e(TAG, "startScan 异常: " + e.getMessage(), e);
+            updateNotification("扫描启动异常: " + e.getMessage());
+        }
     }
 
     /** 批量上报：每 3s 将缓冲区数据打包 POST /api/scan */
