@@ -19,6 +19,9 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Verify Java
+        run: java -version 2>&1
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -26,7 +29,9 @@ jobs:
 
       - name: Create local.properties
         run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          echo "sdk.dir=${ANDROID_SDK_ROOT}" >> local.properties
+          cat local.properties
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
@@ -42,7 +47,11 @@ jobs:
 
       - name: Build debug APK
         id: build
-        run: ./gradlew assembleDebug 2>&1 | tee gradle-build.log
+        run: |
+          echo "=== Gradle version ==="
+          ./gradlew --version 2>&1 || true
+          echo "=== Build start ==="
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee gradle-build.log
         continue-on-error: true
 
       - name: Upload failure logs
