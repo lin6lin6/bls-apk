@@ -226,7 +226,7 @@ public class ScanService extends Service {
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("BLS 蓝牙网关")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_scan)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build();
     }
