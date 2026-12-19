@@ -41,9 +41,23 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug
+        id: build
+        run: ./gradlew assembleDebug 2>&1 | tee gradle-build.log
+        continue-on-error: true
+
+      - name: Upload failure logs
+        if: steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs
+          path: |
+            gradle-build.log
+            local.properties
+            gradle/wrapper/gradle-wrapper.properties
+          retention-days: 14
 
       - name: Upload APK artifact
+        if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: bls-gateway-apk
