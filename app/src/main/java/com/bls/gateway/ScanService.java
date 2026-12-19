@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -47,6 +48,8 @@ public class ScanService extends Service {
     private PowerManager.WakeLock wakeLock;
 
     private int scanCount = 0;
+    private int scanRetryCount = 0;
+    private static final int MAX_SCAN_RETRIES = 5;
     private final Map<String, Long> deviceMap = new ConcurrentHashMap<>();
     // 批量缓冲：mac → ScanItem
     private final Map<String, ScanItem> batchBuffer = new ConcurrentHashMap<>();
@@ -148,8 +151,20 @@ public class ScanService extends Service {
 
             @Override
             public void onScanFailed(int errorCode) {
-                Log.e(TAG, "扫描失败，错误码: " + errorCode);
-                updateNotification("扫描失败，错误码: " + errorCode);
+                Log.e(TAG, "扫描失败，错误码: " + errorCode + "，重试 " + scanRetryCount + "/" + MAX_SCAN_RETRIES);
+                updateNotification("扫描失败，错误码: " + errorCode + "，重试中...");
+                // 自动重试扫描
+                if (scanRetryCount < MAX_SCAN_RETRIES) {
+                    scanRetryCount++;
+                    scheduler.schedule(() -> {
+                        if (bleScanner != null && scanCallback != null) {
+                            bleScanner.stopScan(scanCallback);
+                        }
+                        startBleScan();
+                    }, 2000, TimeUnit.MILLISECONDS);
+                } else {
+                    updateNotification("扫描失败已达最大重试次数，请重启应用");
+                }
             }
         };
 
