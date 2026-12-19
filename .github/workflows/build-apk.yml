@@ -30,7 +30,6 @@ jobs:
       - name: Create local.properties
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
-          echo "sdk.dir=${ANDROID_SDK_ROOT}" >> local.properties
           cat local.properties
 
       - name: Cache Gradle packages
@@ -48,6 +47,7 @@ jobs:
       - name: Build debug APK
         id: build
         run: |
+          set -o pipefail
           echo "=== Gradle version ==="
           ./gradlew --version 2>&1 || true
           echo "=== Build start ==="
