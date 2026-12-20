@@ -118,14 +118,22 @@ public class ScanService extends Service {
 
         // 蓝牙状态变化广播
         IntentFilter btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
-        registerReceiver(btStateReceiver, btFilter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(btStateReceiver, btFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(btStateReceiver, btFilter);
+        }
 
         // 经典蓝牙设备发现广播
         IntentFilter classicFilter = new IntentFilter();
         classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED);
         classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
         classicFilter.addAction(BluetoothDevice.ACTION_FOUND);
-        registerReceiver(classicDiscoveryReceiver, classicFilter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(classicDiscoveryReceiver, classicFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(classicDiscoveryReceiver, classicFilter);
+        }
     }
 
     private final BroadcastReceiver btStateReceiver = new BroadcastReceiver() {
@@ -155,8 +163,8 @@ public class ScanService extends Service {
                     String address = device.getAddress();
                     String name = device.getName();
                     if (name == null) name = "未知设备";
-                    // 经典蓝牙 RSSI 通常是 -100~-60，阈值放宽到 -90
-                    if (rssi != Short.MIN_VALUE && rssi >= -90) {
+                    // 经典蓝牙 RSSI 通常是 -100~-60，统一用 -85 阈值（与 BLE 一致）
+                    if (rssi != Short.MIN_VALUE && rssi >= RSSI_THRESHOLD) {
                         processScanResult(address, name, (int) rssi);
                     }
                 }
@@ -188,6 +196,7 @@ public class ScanService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "ScanService 启动");
+        ScanServiceHolder.register(this);  // ← 注册静态持有者，供 UI 轮询
         if (intent != null) {
             serverUrl = intent.getStringExtra("server_url");
             gatewayId = intent.getStringExtra("gateway_id");
@@ -297,6 +306,7 @@ public class ScanService extends Service {
 
         try {
             bleScanner.startScan(null, settings, scanCallback);
+            scanRetryCount = 0;  // 启动成功，重置重试计数
             Log.d(TAG, "BLE 扫描已启动");
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
         } catch (Exception e) {
@@ -366,6 +376,38 @@ public class ScanService extends Service {
             }
         }
         Log.d(TAG, "标注: " + mac + " → " + personName);
+        // 同步标注到服务端（信标↔人员绑定）
+        if (personName != null && !personName.isEmpty()) {
+            syncLabelToServer(mac, personName);
+        }
+    }
+
+    /** 同步标注到服务端 /api/beacon/bind */
+    private void syncLabelToServer(String mac, String personName) {
+        scheduler.execute(() -> {
+            try {
+                URL url = new URL(serverUrl + "/api/beacon/bind");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                // person_id 用 mac 后 4 位生成，保证同一设备绑定到同一人员
+                String pid = "person_" + mac.replace(":", "").substring(mac.length() - 4);
+                String json = String.format("{\"mac\":\"%s\",\"person_id\":\"%s\",\"person_name\":\"%s\"}",
+                    mac, pid, personName);
+                OutputStream os = conn.getOutputStream();
+                os.write(json.getBytes());
+                os.flush();
+                os.close();
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                Log.d(TAG, "标注同步服务端: " + mac + " → " + personName + " HTTP " + code);
+            } catch (Exception e) {
+                Log.e(TAG, "标注同步失败: " + e.getMessage());
+            }
+        });
     }
 
     /** 导出扫描数据为 CSV */
@@ -381,6 +423,15 @@ public class ScanService extends Service {
                   .append(item.personName != null ? item.personName : "").append("\n");
             }
         }
+        // 同时追加写入日志文件（持久化备份）
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) dir = getFilesDir();
+            File csvFile = new File(dir, "bls_scan_export.csv");
+            FileWriter fw = new FileWriter(csvFile, true);
+            fw.write(sb.toString());
+            fw.close();
+        } catch (Exception ignored) {}
         return sb.toString();
     }
 
@@ -485,6 +536,7 @@ public class ScanService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        ScanServiceHolder.unregister();  // ← 注销静态持有者
         try { unregisterReceiver(btStateReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(classicDiscoveryReceiver); } catch (Exception ignored) {}
         if (bluetoothAdapter != null && bluetoothAdapter.isDiscovering()) {
