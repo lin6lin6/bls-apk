@@ -28,6 +28,7 @@ public class ScanServiceHolder {
         for (ScanService.ScanItem item : items) {
             ScanAdapter.ScanResult r = new ScanAdapter.ScanResult();
             r.mac = item.mac;
+            r.rawMac = item.rawMac;
             r.name = item.name;
             r.rssi = item.rssi;
             r.personName = item.personName;

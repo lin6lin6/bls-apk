@@ -90,13 +90,14 @@ public class ScanService extends Service {
     private File logFile;
 
     static class ScanItem {
-        String mac;
+        String mac;          // 稳定标识（广播包提取，非随机MAC）
+        String rawMac;       // 原始MAC（随机，仅参考）
         String name;
         int rssi;
         long ts;
         String personName; // 标注的人员名
-        ScanItem(String mac, String name, int rssi, long ts) {
-            this.mac = mac; this.name = name; this.rssi = rssi; this.ts = ts;
+        ScanItem(String mac, String rawMac, String name, int rssi, long ts) {
+            this.mac = mac; this.rawMac = rawMac; this.name = name; this.rssi = rssi; this.ts = ts;
         }
     }
 
@@ -173,7 +174,8 @@ public class ScanService extends Service {
                     if (name == null) name = "未知设备";
                     // 经典蓝牙 RSSI 通常是 -100~-60，统一用 -85 阈值（与 BLE 一致）
                     if (rssi != Short.MIN_VALUE && rssi >= RSSI_THRESHOLD) {
-                        processScanResult(address, name, (int) rssi);
+                        // 经典蓝牙 MAC 稳定，不受随机化影响，直接作为稳定标识
+                        processScanResult(address, name, (int) rssi, null);
                     }
                 }
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
@@ -293,14 +295,14 @@ public class ScanService extends Service {
             @Override
             public void onScanResult(int callbackType, ScanResult result) {
                 processScanResult(result.getDevice().getAddress(),
-                    result.getDevice().getName(), result.getRssi());
+                    result.getDevice().getName(), result.getRssi(), result.getScanRecord());
             }
 
             @Override
             public void onBatchScanResults(List<ScanResult> results) {
                 for (ScanResult result : results) {
                     processScanResult(result.getDevice().getAddress(),
-                        result.getDevice().getName(), result.getRssi());
+                        result.getDevice().getName(), result.getRssi(), result.getScanRecord());
                 }
             }
 
@@ -343,9 +345,14 @@ public class ScanService extends Service {
     }
 
     /** 处理单条扫描结果：RSSI 过滤 + 稳定性过滤 + 入缓冲 */
-    private void processScanResult(String address, String name, int rssi) {
+    private void processScanResult(String rawMac, String name, int rssi, android.bluetooth.le.ScanRecord scanRecord) {
         if (name == null) name = "未知设备";
         long ts = System.currentTimeMillis();
+
+        // 从广播包提取稳定标识（优先），否则回退到 rawMac
+        String stableId = extractStableId(scanRecord, rawMac);
+        String mac = stableId;  // 上报用稳定标识
+        String raw = rawMac;    // 原始MAC保留参考
 
         // RSSI 过滤：太弱的信号丢弃
         if (rssi < rssiThreshold) {
@@ -353,25 +360,25 @@ public class ScanService extends Service {
         }
 
         // 稳定性过滤：连续 stableCount 次达标才接受
-        Integer count = stableCountMap.get(address);
+        Integer count = stableCountMap.get(mac);
         if (count == null) count = 0;
         count++;
         if (count < stableCount) {
-            stableCountMap.put(address, count);
+            stableCountMap.put(mac, count);
             return;
         }
-        stableCountMap.put(address, count);
+        stableCountMap.put(mac, count);
 
         scanCount++;
-        ScanItem item = new ScanItem(address, name, rssi, ts);
-        item.personName = labelMap.get(address);
-        batchBuffer.put(address, item);
+        ScanItem item = new ScanItem(mac, raw, name, rssi, ts);
+        item.personName = labelMap.get(mac);
+        batchBuffer.put(mac, item);
 
         // 更新最近结果列表（供UI）
         synchronized (latestResults) {
             boolean found = false;
             for (int i = 0; i < latestResults.size(); i++) {
-                if (latestResults.get(i).mac.equals(address)) {
+                if (latestResults.get(i).mac.equals(mac)) {
                     latestResults.set(i, item);
                     found = true;
                     break;
@@ -380,8 +387,45 @@ public class ScanService extends Service {
             if (!found) latestResults.add(item);
         }
 
-        Log.d(TAG, "扫描到设备: " + address + " RSSI=" + rssi + " name=" + name
+        Log.d(TAG, "扫描到设备: stable=" + mac + " raw=" + raw + " RSSI=" + rssi + " name=" + name
             + (item.personName != null ? " [" + item.personName + "]" : ""));
+    }
+
+    /**
+     * 从广播包提取稳定标识。
+     * 优先级：Manufacturer Data > Service UUID > rawMac
+     */
+    private String extractStableId(android.bluetooth.le.ScanRecord scanRecord, String rawMac) {
+        if (scanRecord == null) return rawMac;
+
+        // 1. 优先从 Manufacturer Data 提取（最稳定，自定义编码）
+        byte[] mfrData = scanRecord.getManufacturerSpecificData();
+        if (mfrData != null && mfrData.length >= 4) {
+            // 取前 4 字节作为设备唯一标识（十六进制）
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Math.min(4, mfrData.length); i++) {
+                sb.append(String.format("%02x", mfrData[i] & 0xFF));
+            }
+            return "MFR:" + sb.toString();
+        }
+
+        // 2. 从 Service UUID 提取
+        if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
+            // 用第一个 Service UUID 作为标识
+            ParcelUuid uuid = scanRecord.getServiceUuids().get(0);
+            return "UUID:" + uuid.getUuid().toString();
+        }
+
+        // 3. 从 Service Data 提取
+        Map<ParcelUuid, byte[]> serviceData = scanRecord.getServiceData();
+        if (serviceData != null && !serviceData.isEmpty()) {
+            // 取第一个 Service Data 的 key
+            ParcelUuid key = serviceData.keySet().iterator().next();
+            return "SD:" + key.getUuid().toString();
+        }
+
+        // 4. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
+        return rawMac;
     }
 
     /** 供 UI 轮询获取最近扫描结果 */
@@ -441,10 +485,11 @@ public class ScanService extends Service {
     /** 导出扫描数据为 CSV */
     public String exportCsv() {
         StringBuilder sb = new StringBuilder();
-        sb.append("MAC,名称,RSSI,时间戳,标注\n");
+        sb.append("稳定标识,原始MAC,名称,RSSI,时间戳,标注\n");
         synchronized (latestResults) {
             for (ScanItem item : latestResults) {
                 sb.append(item.mac).append(",")
+                  .append(item.rawMac != null ? item.rawMac : "").append(",")
                   .append(item.name != null ? item.name.replace(",", " ") : "").append(",")
                   .append(item.rssi).append(",")
                   .append(item.ts).append(",")
