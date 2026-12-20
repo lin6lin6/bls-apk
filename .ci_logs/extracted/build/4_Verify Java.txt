@@ -1,0 +1,10 @@
+﻿2026-12-20T03:53:24.9407407Z ##[group]Run java -version 2>&1
+2026-12-20T03:53:24.9409276Z [36;1mjava -version 2>&1[0m
+2026-12-20T03:53:24.9473582Z shell: /usr/bin/bash -e {0}
+2026-12-20T03:53:24.9474801Z env:
+2026-12-20T03:53:24.9476107Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:24.9478264Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:24.9479968Z ##[endgroup]
+2026-12-20T03:53:27.4812241Z openjdk version "17.0.21.1" 2026-11-17
+2026-12-20T03:53:27.4813768Z OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)
+2026-12-20T03:53:27.4815058Z OpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)

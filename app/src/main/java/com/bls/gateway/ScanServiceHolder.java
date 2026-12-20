@@ -28,9 +28,12 @@ public class ScanServiceHolder {
         for (ScanService.ScanItem item : items) {
             ScanAdapter.ScanResult r = new ScanAdapter.ScanResult();
             r.mac = item.mac;
+            r.rawMac = item.rawMac;
             r.name = item.name;
             r.rssi = item.rssi;
             r.personName = item.personName;
+            r.fingerprint = item.fingerprint;
+            r.payloadChanged = item.payloadChanged;
             results.add(r);
         }
         return results;

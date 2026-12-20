@@ -8,8 +8,8 @@ import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.BluetoothLeAdvertiser;
-import android.bluetooth.BluetoothLeScanner;
+import android.bluetooth.le.BluetoothLeAdvertiser;
+import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
 import android.bluetooth.le.AdvertiseSettings;
@@ -51,8 +51,8 @@ public class ScanService extends Service {
     private static final int NOTIFICATION_ID = 1001;
     private static final long BATCH_INTERVAL_MS = 3000;
     private static final long HEARTBEAT_INTERVAL_MS = 15000;
-    private static final int RSSI_THRESHOLD = -85;      // RSSI 过滤阈值
-    private static final int STABLE_COUNT = 3;          // 连续N次才稳定
+    private static final int RSSI_THRESHOLD = -95;      // RSSI 过滤阈值（放宽到-95）
+    private static final int STABLE_COUNT = 1;          // 连续N次才稳定（改为1，灵敏度最高）
 
     private static final String PREFS_NAME = "bls_config";
     private static final String KEY_SERVER_URL = "server_url";
@@ -64,6 +64,14 @@ public class ScanService extends Service {
     private String gatewayId = "gw_android";
     // 列表隐藏阈值：低于该值的设备不在实时列表显示，默认不过滤
     private volatile int listHiddenThreshold = Integer.MIN_VALUE;
+
+    // 动态配置（从 Intent 传入，运行中可改）
+    private int rssiThreshold = -95;
+    private int stableCount = 1;
+    private int classicInterval = 5;
+    private int scanMode = 0; // 0=低延迟 1=平衡 2=低功耗
+    private boolean classicEnabled = true;
+    private boolean bleEnabled = true;
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
@@ -78,6 +86,9 @@ public class ScanService extends Service {
     private int scanRetryCount = 0;
     private static final int MAX_SCAN_RETRIES = 5;
 
+    // 设备指纹管理器（稳定标识 → 短指纹持久化）
+    private DeviceFingerprint deviceFingerprint;
+
     // 设备稳定计数：mac → 连续RSSI达标次数
     private final Map<String, Integer> stableCountMap = new ConcurrentHashMap<>();
     // 批量缓冲：mac → ScanItem
@@ -90,13 +101,16 @@ public class ScanService extends Service {
     private File logFile;
 
     static class ScanItem {
-        String mac;
+        String mac;          // 稳定标识（广播包提取，非随机MAC）
+        String fingerprint;  // 短指纹（8位hex，用于服务端关联）
+        String rawMac;       // 原始MAC（随机，仅参考）
         String name;
         int rssi;
         long ts;
         String personName; // 标注的人员名
-        ScanItem(String mac, String name, int rssi, long ts) {
-            this.mac = mac; this.name = name; this.rssi = rssi; this.ts = ts;
+        boolean payloadChanged; // 载荷是否变化
+        ScanItem(String mac, String fingerprint, String rawMac, String name, int rssi, long ts) {
+            this.mac = mac; this.fingerprint = fingerprint; this.rawMac = rawMac; this.name = name; this.rssi = rssi; this.ts = ts;
         }
     }
 
@@ -117,6 +131,7 @@ public class ScanService extends Service {
         super.onCreate();
         Log.d(TAG, "ScanService 创建");
         scheduler = Executors.newScheduledThreadPool(2);
+        deviceFingerprint = new DeviceFingerprint(this);
 
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm != null) bluetoothAdapter = bm.getAdapter();
@@ -126,14 +141,22 @@ public class ScanService extends Service {
 
         // 蓝牙状态变化广播
         IntentFilter btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
-        registerReceiver(btStateReceiver, btFilter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(btStateReceiver, btFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(btStateReceiver, btFilter);
+        }
 
         // 经典蓝牙设备发现广播
         IntentFilter classicFilter = new IntentFilter();
         classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED);
         classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
         classicFilter.addAction(BluetoothDevice.ACTION_FOUND);
-        registerReceiver(classicDiscoveryReceiver, classicFilter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(classicDiscoveryReceiver, classicFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(classicDiscoveryReceiver, classicFilter);
+        }
     }
 
     private final BroadcastReceiver btStateReceiver = new BroadcastReceiver() {
@@ -163,15 +186,16 @@ public class ScanService extends Service {
                     String address = device.getAddress();
                     String name = device.getName();
                     if (name == null) name = "未知设备";
-                    // 经典蓝牙 RSSI 通常是 -100~-60，阈值放宽到 -90
-                    if (rssi != Short.MIN_VALUE && rssi >= -90) {
-                        processScanResult(address, name, (int) rssi);
+                    // 经典蓝牙 RSSI 通常是 -100~-60，统一用 -85 阈值（与 BLE 一致）
+                    if (rssi != Short.MIN_VALUE && rssi >= RSSI_THRESHOLD) {
+                        // 经典蓝牙 MAC 稳定，不受随机化影响，直接作为稳定标识
+                        processScanResult(address, name, (int) rssi, null);
                     }
                 }
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
-                Log.d(TAG, "经典蓝牙发现完成，12s 后重新开始");
-                // 经典蓝牙发现是单次性的，需要周期性重启
-                scheduler.schedule(() -> startClassicDiscovery(), 12, TimeUnit.SECONDS);
+                Log.d(TAG, "经典蓝牙发现完成，" + classicInterval + "s 后重新开始");
+                // 经典蓝牙发现是单次性的，周期重启
+                scheduler.schedule(() -> startClassicDiscovery(), classicInterval, TimeUnit.SECONDS);
             }
         }
     };
@@ -190,12 +214,14 @@ public class ScanService extends Service {
             }
         } catch (SecurityException e) {
             Log.e(TAG, "经典蓝牙发现权限不足: " + e.getMessage());
+            updateNotification("⚠️ 经典蓝牙扫描失败: " + e.getMessage());
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "ScanService 启动");
+        ScanServiceHolder.register(this);  // ← 注册静态持有者，供 UI 轮询
         if (intent != null) {
             String newServerUrl = intent.getStringExtra("server_url");
             String newGatewayId = intent.getStringExtra("gateway_id");
@@ -245,9 +271,20 @@ public class ScanService extends Service {
             listHiddenThreshold = prefs.getInt(KEY_LIST_HIDDEN_THRESHOLD, Integer.MIN_VALUE);
         }
 
+        // 读取动态配置
+        rssiThreshold = intent != null ? intent.getIntExtra("rssi_threshold", -95) : -95;
+        stableCount = intent != null ? intent.getIntExtra("stable_count", 1) : 1;
+        classicInterval = intent != null ? intent.getIntExtra("classic_interval", 5) : 5;
+        scanMode = intent != null ? intent.getIntExtra("scan_mode", 0) : 0;
+        classicEnabled = intent != null ? intent.getBooleanExtra("classic_enabled", true) : true;
+        bleEnabled = intent != null ? intent.getBooleanExtra("ble_enabled", true) : true;
+        Log.d(TAG, "配置: rssi=" + rssiThreshold + " stable=" + stableCount
+            + " classicInterval=" + classicInterval + " scanMode=" + scanMode
+            + " classicEnabled=" + classicEnabled + " bleEnabled=" + bleEnabled);
+
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
-        startBleScan();
-        startClassicDiscovery();
+        if (bleEnabled) startBleScan();
+        if (classicEnabled) startClassicDiscovery();
         startBatchReport();
         startHeartbeat();
 
@@ -309,20 +346,21 @@ public class ScanService extends Service {
             @Override
             public void onScanResult(int callbackType, ScanResult result) {
                 processScanResult(result.getDevice().getAddress(),
-                    result.getDevice().getName(), result.getRssi());
+                    result.getDevice().getName(), result.getRssi(), result.getScanRecord());
             }
 
             @Override
             public void onBatchScanResults(List<ScanResult> results) {
                 for (ScanResult result : results) {
                     processScanResult(result.getDevice().getAddress(),
-                        result.getDevice().getName(), result.getRssi());
+                        result.getDevice().getName(), result.getRssi(), result.getScanRecord());
                 }
             }
 
             @Override
             public void onScanFailed(int errorCode) {
                 Log.e(TAG, "扫描失败: " + errorCode);
+                updateNotification("⚠️ BLE 扫描失败 code=" + errorCode);
                 if (scanRetryCount < MAX_SCAN_RETRIES) {
                     scanRetryCount++;
                     scheduler.schedule(() -> {
@@ -335,22 +373,30 @@ public class ScanService extends Service {
             }
         };
 
-        ScanSettings settings = new ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0)
-            .build();
+        ScanSettings.Builder settingsBuilder = new ScanSettings.Builder()
+            .setReportDelay(0);
+        if (scanMode == 0) {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY);
+        } else if (scanMode == 1) {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_BALANCED);
+        } else {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_LOW_POWER);
+        }
+        ScanSettings settings = settingsBuilder.build();
 
         try {
             bleScanner.startScan(null, settings, scanCallback);
+            scanRetryCount = 0;  // 启动成功，重置重试计数
             Log.d(TAG, "BLE 扫描已启动");
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
         } catch (Exception e) {
             Log.e(TAG, "startScan 异常: " + e.getMessage());
+            updateNotification("⚠️ BLE 扫描失败: " + e.getMessage());
         }
     }
 
-    /** 处理单条扫描结果：阈值过滤 + 稳定性过滤 + 入缓冲 */
-    private void processScanResult(String address, String name, int rssi) {
+    /** 处理单条扫描结果：RSSI 过滤 + 稳定性过滤 + 入缓冲 */
+    private void processScanResult(String rawMac, String name, int rssi, android.bluetooth.le.ScanRecord scanRecord) {
         if (name == null) name = "未知设备";
         long ts = System.currentTimeMillis();
 
@@ -359,31 +405,42 @@ public class ScanService extends Service {
             return;
         }
 
+        // 从广播包提取稳定标识（优先），否则回退到 rawMac
+        String stableId = extractStableId(scanRecord, rawMac, name);
+        String mac = stableId;  // 上报用稳定标识
+        String raw = rawMac;    // 原始MAC保留参考
+
+        // 注册设备指纹（短指纹 + 持久化 + 载荷变化检测）
+        String payload = scanRecord != null ? scanRecord.toString() : "";
+        DeviceFingerprint.FingerprintInfo fpInfo = deviceFingerprint.register(stableId, raw, name, payload);
+        String fingerprint = fpInfo.fingerprint;
+
         // RSSI 过滤：太弱的信号丢弃
-        if (rssi < RSSI_THRESHOLD) {
+        if (rssi < rssiThreshold) {
             return;
         }
 
-        // 稳定性过滤：连续 STABLE_COUNT 次达标才接受
-        Integer count = stableCountMap.get(address);
+        // 稳定性过滤：连续 stableCount 次达标才接受
+        Integer count = stableCountMap.get(mac);
         if (count == null) count = 0;
         count++;
-        if (count < STABLE_COUNT) {
-            stableCountMap.put(address, count);
+        if (count < stableCount) {
+            stableCountMap.put(mac, count);
             return;
         }
-        stableCountMap.put(address, count);
+        stableCountMap.put(mac, count);
 
         scanCount++;
-        ScanItem item = new ScanItem(address, name, rssi, ts);
-        item.personName = labelMap.get(address);
-        batchBuffer.put(address, item);
+        ScanItem item = new ScanItem(mac, fingerprint, raw, name, rssi, ts);
+        item.personName = labelMap.get(mac);
+        item.payloadChanged = fpInfo.payloadChanged;
+        batchBuffer.put(mac, item);
 
         // 更新最近结果列表（供UI）
         synchronized (latestResults) {
             boolean found = false;
             for (int i = 0; i < latestResults.size(); i++) {
-                if (latestResults.get(i).mac.equals(address)) {
+                if (latestResults.get(i).mac.equals(mac)) {
                     latestResults.set(i, item);
                     found = true;
                     break;
@@ -392,8 +449,123 @@ public class ScanService extends Service {
             if (!found) latestResults.add(item);
         }
 
-        Log.d(TAG, "扫描到设备: " + address + " RSSI=" + rssi + " name=" + name
-            + (item.personName != null ? " [" + item.personName + "]" : ""));
+        Log.d(TAG, "扫描到设备: fp=" + fingerprint + " stable=" + mac + " raw=" + raw + " RSSI=" + rssi + " name=" + name
+            + (item.personName != null ? " [" + item.personName + "]" : "")
+            + (fpInfo.payloadChanged ? " [载荷变化]" : ""));
+    }
+
+    /**
+     * 从广播包提取稳定标识。
+     * 优先级：Manufacturer Data（全量+排序）> Service Data（全量+排序）>
+     *         Service UUID（全量+排序）> TX Power + Appearance > 设备名 > rawMac
+     *
+     * 关键改进：
+     * - Manufacturer Data 使用全部字节 + 按 ID 排序，避免不同设备被误判
+     *   覆盖 iBeacon(UUID+major+minor)、Eddystone(namespace+instance)、自定义广播等
+     * - Service Data 使用完整 payload + UUID key，UUID 和 data 之间用 ":" 分隔
+     * - Service UUID 使用全部 UUID（非仅第一个），多 UUID 组合更唯一
+     * - TX Power Level + Appearance 作为辅助标识（部分设备无 manufacturer data 但有这两个字段）
+     * - 设备名作为兜底（过滤通用名如"未知设备"，比随机 MAC 更稳定，但可能重名）
+     * - 所有列表排序后拼接，保证同一设备每次提取结果一致
+     */
+    private String extractStableId(android.bluetooth.le.ScanRecord scanRecord, String rawMac, String name) {
+        if (scanRecord == null) return rawMac;
+
+        // 1. Manufacturer Data — 使用全部字节 + 按 ID 排序（最稳定、最唯一）
+        android.util.SparseArray<byte[]> mfrData = scanRecord.getManufacturerSpecificData();
+        if (mfrData != null && mfrData.size() > 0) {
+            StringBuilder sb = new StringBuilder("MFR:");
+            // 按 manufacturer ID 排序，保证确定性
+            int[] keys = new int[mfrData.size()];
+            for (int i = 0; i < mfrData.size(); i++) keys[i] = mfrData.keyAt(i);
+            java.util.Arrays.sort(keys);
+            for (int key : keys) {
+                byte[] data = mfrData.get(key);
+                sb.append(String.format("%04x", key));
+                if (data != null) {
+                    for (byte b : data) {
+                        sb.append(String.format("%02x", b & 0xFF));
+                    }
+                }
+                sb.append(":");  // 分隔符，避免不同 manufacturer data 混淆
+            }
+            return sb.toString();
+        }
+
+        // 2. Service Data — 使用完整 payload + UUID key，UUID 和 data 之间用 ":" 分隔
+        Map<ParcelUuid, byte[]> serviceData = scanRecord.getServiceData();
+        if (serviceData != null && !serviceData.isEmpty()) {
+            StringBuilder sb = new StringBuilder("SD:");
+            List<ParcelUuid> keys = new ArrayList<>(serviceData.keySet());
+            keys.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+            for (ParcelUuid key : keys) {
+                sb.append(key.getUuid().toString().replace("-", ""));
+                sb.append(":");  // UUID 和 data 之间用 ":" 分隔
+                byte[] data = serviceData.get(key);
+                if (data != null) {
+                    for (byte b : data) {
+                        sb.append(String.format("%02x", b & 0xFF));
+                    }
+                }
+                sb.append("|");  // 不同 service 之间用 "|" 分隔
+            }
+            return sb.toString();
+        }
+
+        // 3. Service UUID — 使用全部 UUID（非仅第一个），排序保证确定性
+        if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
+            List<ParcelUuid> uuids = new ArrayList<>(scanRecord.getServiceUuids());
+            uuids.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+            StringBuilder sb = new StringBuilder("UUID:");
+            for (ParcelUuid uuid : uuids) {
+                sb.append(uuid.getUuid().toString().replace("-", ""));
+                sb.append("|");
+            }
+            return sb.toString();
+        }
+
+        // 4. TX Power + 可用字段组合（部分设备无 manufacturer data 但有 TX Power）
+        //    单独 TX Power 太弱（很多设备默认 0x00 会误判），组合 Service UUID /
+        //    Appearance / 设备名，提高唯一性；仍不足时回退设备名
+        int txPower = scanRecord.getTxPowerLevel();
+        if (txPower != Integer.MIN_VALUE) {
+            StringBuilder sb = new StringBuilder("TX:");
+            sb.append(String.format("%04x", txPower));
+            // 附带 Service UUID（若有），增强区分度
+            if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
+                List<ParcelUuid> uuids = new ArrayList<>(scanRecord.getServiceUuids());
+                uuids.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+                sb.append("|UUID:");
+                for (ParcelUuid uuid : uuids) {
+                    sb.append(uuid.getUuid().toString().replace("-", "")).append(",");
+                }
+            }
+            // 附带设备名（若非通用名），进一步区分
+            if (name != null && !name.isEmpty() && !isGenericName(name)) {
+                sb.append("|NAME:").append(name);
+            }
+            return sb.toString();
+        }
+
+        // 5. 设备名作为兜底（过滤通用名，比随机 MAC 更稳定，但可能重名）
+        if (name != null && !name.isEmpty() && !isGenericName(name)) {
+            return "NAME:" + name;
+        }
+
+        // 6. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
+        return rawMac;
+    }
+
+    /** 判断是否为通用设备名（不应作为稳定标识） */
+    private boolean isGenericName(String name) {
+        if (name == null || name.isEmpty()) return true;
+        String lower = name.toLowerCase(Locale.getDefault());
+        return lower.equals("未知设备") || lower.equals("unknown device")
+            || lower.equals("未命名设备") || lower.equals("unnamed device")
+            || lower.equals("android") || lower.equals("设备")
+            || lower.equals("device") || lower.equals("ble device")
+            || lower.equals("bluetooth device") || lower.equals("ble")
+            || lower.equals("蓝牙设备") || lower.equals("未知");
     }
 
     /** 供 UI 轮询获取最近扫描结果（已按列表隐藏阈值过滤显示，按 RSSI 降序排序） */
@@ -427,21 +599,65 @@ public class ScanService extends Service {
             }
         }
         Log.d(TAG, "标注: " + mac + " → " + personName);
+        // 同步标注到服务端（信标↔人员绑定）
+        if (personName != null && !personName.isEmpty()) {
+            syncLabelToServer(mac, personName);
+        }
+    }
+
+    /** 同步标注到服务端 /api/beacon/bind */
+    private void syncLabelToServer(String mac, String personName) {
+        scheduler.execute(() -> {
+            try {
+                URL url = new URL(serverUrl + "/api/beacon/bind");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                // person_id 用 mac 后 4 位生成，保证同一设备绑定到同一人员
+                String pid = "person_" + mac.replace(":", "").substring(mac.length() - 4);
+                String json = String.format("{\"mac\":\"%s\",\"person_id\":\"%s\",\"person_name\":\"%s\"}",
+                    mac, pid, personName);
+                OutputStream os = conn.getOutputStream();
+                os.write(json.getBytes());
+                os.flush();
+                os.close();
+                int code = conn.getResponseCode();
+                conn.disconnect();
+                Log.d(TAG, "标注同步服务端: " + mac + " → " + personName + " HTTP " + code);
+            } catch (Exception e) {
+                Log.e(TAG, "标注同步失败: " + e.getMessage());
+            }
+        });
     }
 
     /** 导出扫描数据为 CSV */
     public String exportCsv() {
         StringBuilder sb = new StringBuilder();
-        sb.append("MAC,名称,RSSI,时间戳,标注\n");
+        sb.append("稳定标识,指纹,原始MAC,名称,RSSI,时间戳,标注,载荷变化\n");
         synchronized (latestResults) {
             for (ScanItem item : latestResults) {
                 sb.append(item.mac).append(",")
+                  .append(item.fingerprint).append(",")
+                  .append(item.rawMac != null ? item.rawMac : "").append(",")
                   .append(item.name != null ? item.name.replace(",", " ") : "").append(",")
                   .append(item.rssi).append(",")
                   .append(item.ts).append(",")
-                  .append(item.personName != null ? item.personName : "").append("\n");
+                  .append(item.personName != null ? item.personName : "").append(",")
+                  .append(item.payloadChanged ? "是" : "否").append("\n");
             }
         }
+        // 同时追加写入日志文件（持久化备份）
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) dir = getFilesDir();
+            File csvFile = new File(dir, "bls_scan_export.csv");
+            FileWriter fw = new FileWriter(csvFile, true);
+            fw.write(sb.toString());
+            fw.close();
+        } catch (Exception ignored) {}
         return sb.toString();
     }
 
@@ -494,8 +710,10 @@ public class ScanService extends Service {
                 ScanItem it = items.get(i);
                 if (i > 0) sb.append(",");
                 sb.append("{\"mac\":\"").append(it.mac)
+                  .append("\",\"fingerprint\":\"").append(it.fingerprint)
                   .append("\",\"rssi\":").append(it.rssi)
-                  .append(",\"ts\":").append(it.ts).append("}");
+                  .append(",\"ts\":").append(it.ts)
+                  .append(",\"payload_changed\":").append(it.payloadChanged).append("}");
             }
             sb.append("]}");
 
@@ -546,6 +764,7 @@ public class ScanService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        ScanServiceHolder.unregister();  // ← 注销静态持有者
         try { unregisterReceiver(btStateReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(classicDiscoveryReceiver); } catch (Exception ignored) {}
         if (bluetoothAdapter != null && bluetoothAdapter.isDiscovering()) {

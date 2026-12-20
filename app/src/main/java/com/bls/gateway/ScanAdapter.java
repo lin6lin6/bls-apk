@@ -14,10 +14,13 @@ import java.util.List;
 public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
 
     public static class ScanResult {
-        public String mac;
+        public String mac;       // 稳定标识（广播包提取）
+        public String fingerprint; // 短指纹（8位hex）
+        public String rawMac;    // 原始MAC（随机，仅参考）
         public String name;
         public int rssi;
         public String personName; // 标注的人员名，null=未标注
+        public boolean payloadChanged; // 载荷是否变化
     }
 
     private final List<ScanResult> results = new ArrayList<>();
@@ -59,8 +62,23 @@ public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         ScanResult r = results.get(position);
         holder.tvName.setText(r.name != null && !r.name.isEmpty() ? r.name : "未知设备");
-        holder.tvMac.setText(r.mac);
+        // 显示稳定标识 + 指纹，原始MAC作为次要信息
+        String macText = r.mac;
+        if (r.fingerprint != null && !r.fingerprint.isEmpty()) {
+            macText += "  [fp:" + r.fingerprint + "]";
+        }
+        if (r.rawMac != null && !r.rawMac.isEmpty() && !r.rawMac.equals(r.mac)) {
+            macText += "  (raw: " + r.rawMac + ")";
+        }
+        holder.tvMac.setText(macText);
         holder.tvRssi.setText(r.rssi + " dBm");
+        // 载荷变化标记
+        if (r.payloadChanged) {
+            holder.tvMac.append("  ⚠️载荷变");
+            holder.tvMac.setTextColor(0xFFE65100); // 深橙色提示
+        } else {
+            holder.tvMac.setTextColor(0xFF999999);
+        }
 
         if (r.personName != null && !r.personName.isEmpty()) {
             holder.tvLabel.setVisibility(View.VISIBLE);
