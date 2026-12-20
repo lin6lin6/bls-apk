@@ -51,8 +51,8 @@ public class ScanService extends Service {
     private static final int NOTIFICATION_ID = 1001;
     private static final long BATCH_INTERVAL_MS = 3000;
     private static final long HEARTBEAT_INTERVAL_MS = 15000;
-    private static final int RSSI_THRESHOLD = -85;      // RSSI 过滤阈值
-    private static final int STABLE_COUNT = 3;          // 连续N次才稳定
+    private static final int RSSI_THRESHOLD = -95;      // RSSI 过滤阈值（放宽到-95）
+    private static final int STABLE_COUNT = 1;          // 连续N次才稳定（改为1，灵敏度最高）
 
     private String serverUrl = "http://192.168.1.200:8080";
     private String gatewayId = "gw_android";
@@ -169,9 +169,9 @@ public class ScanService extends Service {
                     }
                 }
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
-                Log.d(TAG, "经典蓝牙发现完成，12s 后重新开始");
-                // 经典蓝牙发现是单次性的，需要周期性重启
-                scheduler.schedule(() -> startClassicDiscovery(), 12, TimeUnit.SECONDS);
+                Log.d(TAG, "经典蓝牙发现完成，5s 后重新开始");
+                // 经典蓝牙发现是单次性的，周期重启
+                scheduler.schedule(() -> startClassicDiscovery(), 5, TimeUnit.SECONDS);
             }
         }
     };
