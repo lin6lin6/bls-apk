@@ -1,42 +1,28 @@
 #!/bin/bash
-TOKEN=$(cat /root/.picoclaw/workspace/.gh_token)
-RUN_ID=50571508325
-REPO="lin6lin6/bls-apk"
-WORKDIR="/root/.picoclaw/workspace/bls/apk"
-TMP_DIR="$WORKDIR/.tmp"
-mkdir -p "$TMP_DIR"
-
-# 1. 获取 artifact 列表
-echo "📦 获取 artifact..."
-ARTIFACTS=$(curl -s -H "Authorization: token $TOKEN" \
-    "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/artifacts")
-ARTIFACT_ID=$(echo "$ARTIFACTS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['artifacts'][0]['id'])" 2>/dev/null)
-ARTIFACT_NAME=$(echo "$ARTIFACTS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['artifacts'][0]['name'])" 2>/dev/null)
-echo "   artifact: $ARTIFACT_NAME (id=$ARTIFACT_ID)"
-
-# 2. 下载
-APK_ZIP="$TMP_DIR/${ARTIFACT_NAME}.zip"
-echo "📥 下载 artifact..."
-curl -sL -H "Authorization: token $TOKEN" \
-    "https://api.github.com/repos/$REPO/actions/artifacts/$ARTIFACT_ID/zip" \
-    -o "$APK_ZIP"
-SIZE=$(du -h "$APK_ZIP" | cut -f1)
-echo "   下载完成: $SIZE"
-
-# 3. 解压
-echo "📂 解压 APK..."
-unzip -o "$APK_ZIP" -d "$TMP_DIR" > /dev/null 2>&1
-APK_OUT=""
-if [ -f "$TMP_DIR/app/build/outputs/apk/debug/app-debug.apk" ]; then
-    APK_OUT="$TMP_DIR/app/build/outputs/apk/debug/app-debug.apk"
-elif [ -f "$TMP_DIR/app-debug.apk" ]; then
-    APK_OUT="$TMP_DIR/app-debug.apk"
-fi
-
-if [ -n "$APK_OUT" ]; then
-    FINAL_SIZE=$(du -h "$APK_OUT" | cut -f1)
-    echo "✅ APK 就绪: $APK_OUT ($FINAL_SIZE)"
-else
-    echo "⚠️ 未找到 APK 文件"
-    ls -la "$TMP_DIR/"
-fi
+cd /root/.picoclaw/workspace/bls-apk
+PAT=$(git config --get remote.origin.url | grep -oP 'github_pat_\S+@' | sed 's/@//')
+# 1. 找 272b975 这次 run 的 artifact id
+RUN_ID=$(curl -s -H "Authorization: token $PAT" "https://api.github.com/repos/lin6lin6/bls-apk/actions/runs?branch=bls-apk&per_page=1" | python3 -c "import sys,json; print(json.load(sys.stdin)['workflow_runs'][0]['id'])")
+echo "run_id=$RUN_ID"
+curl -s -H "Authorization: token $PAT" "https://api.github.com/repos/lin6lin6/bls-apk/actions/runs/$RUN_ID/artifacts" -o artifacts.json
+ART_ID=$(python3 -c "
+import json
+d=json.load(open('artifacts.json'))
+for a in d.get('artifacts',[]):
+    if a['name']=='bls-gateway-apk': print(a['id']); break
+")
+echo "art_id=$ART_ID"
+# 2. 下载 artifact zip
+curl -sL --max-time 500 -H "Authorization: token $PAT" "https://api.github.com/repos/lin6lin6/bls-apk/actions/artifacts/$ART_ID/zip" -o artifact.zip
+echo "CURL_EXIT=$?"
+ls -la artifact.zip
+# 3. 解压并提取
+rm -rf artifact_apk
+unzip -o artifact.zip -d artifact_apk/ >/dev/null
+ls -la artifact_apk/
+cp artifact_apk/app-debug.apk new_build.apk
+echo "=== 校验 ==="
+head -c 4 new_build.apk | xxd | head -1
+ls -la new_build.apk
+unzip -l new_build.apk | tail -3
+echo "ALL_DONE"
