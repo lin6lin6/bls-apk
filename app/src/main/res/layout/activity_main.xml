@@ -1,159 +1,141 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="BLS 蓝牙网关"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="4dp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="室内蓝牙定位系统 · 网关端（BLE + 经典蓝牙双模扫描）"
+        android:textSize="12sp"
+        android:textColor="#888888"
+        android:layout_marginBottom="16dp" />
+
+    <!-- 配置区 -->
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:hint="服务器地址"
+        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/etServerUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="textUri"
+            android:text="http://192.168.1.200:8080" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:hint="网关 ID（唯一标识）"
+        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/etGatewayId"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="text"
+            android:text="gw_android" />
+    </com.google.android.material.textfield.TextInputLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="24dp">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="BLS 蓝牙网关"
-            android:textSize="24sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="8dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="室内蓝牙定位系统 · 网关端"
-            android:textSize="13sp"
-            android:textColor="#888888"
-            android:layout_marginBottom="24dp" />
-
-        <!-- 配置区 -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="配置"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="8dp" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:hint="服务器地址"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etServerUrl"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="textUri"
-                android:text="http://192.168.1.200:8080" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:hint="网关 ID（唯一标识）"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etGatewayId"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:text="gw_android" />
-        </com.google.android.material.textfield.TextInputLayout>
+        android:orientation="horizontal"
+        android:layout_marginBottom="12dp">
 
         <Button
             android:id="@+id/btnSaveConfig"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="保存配置"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginEnd="6dp" />
 
-        <!-- 状态区 -->
-        <TextView
-            android:layout_width="wrap_content"
+        <Button
+            android:id="@+id/btnExport"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="状态"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="8dp" />
+            android:layout_weight="1"
+            android:text="导出数据"
+            android:layout_marginStart="6dp" />
+    </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="就绪"
-            android:textSize="16sp"
-            android:padding="12dp"
-            android:background="#F0F0F0"
-            android:layout_marginBottom="16dp" />
+    <!-- 状态区 -->
+    <TextView
+        android:id="@+id/tvStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="就绪"
+        android:textSize="14sp"
+        android:padding="10dp"
+        android:background="#F0F0F0"
+        android:layout_marginBottom="12dp" />
 
-        <!-- 控制按钮 -->
+    <!-- 控制按钮 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="12dp">
+
         <Button
             android:id="@+id/btnStart"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="开始扫描"
-            android:layout_marginBottom="12dp" />
+            android:layout_marginEnd="6dp" />
 
         <Button
             android:id="@+id/btnStop"
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:text="停止扫描"
             android:enabled="false"
-            android:layout_marginBottom="16dp" />
-
-        <Button
-            android:id="@+id/btnBroadcast"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="开启 BLE 广播（被追踪手机用）"
-            android:layout_marginBottom="16dp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="提示：被追踪的手机装此 App 点「开启广播」，网关手机点「开始扫描」即可扫到"
-            android:textSize="12sp"
-            android:textColor="#888888"
-            android:layout_marginBottom="16dp" />
-
-        <!-- 实时扫描结果 -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="实时扫描结果"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="8dp" />
-
-        <TextView
-            android:id="@+id/tvScanCount"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="已发现: 0 个设备"
-            android:textSize="14sp"
-            android:textColor="#2196F3"
-            android:layout_marginBottom="8dp" />
-
-        <ScrollView
-            android:layout_width="match_parent"
-            android:layout_height="300dp"
-            android:background="#F5F5F5"
-            android:padding="8dp">
-
-            <TextView
-                android:id="@+id/tvScanResults"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="等待扫描..."
-                android:textSize="12sp"
-                android:typeface="monospace" />
-        </ScrollView>
-
+            android:layout_marginStart="6dp" />
     </LinearLayout>
-</ScrollView>
+
+    <!-- 实时扫描结果 -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="实时扫描结果（点击设备可标注人员）"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="4dp" />
+
+    <TextView
+        android:id="@+id/tvScanCount"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="已发现: 0 个设备"
+        android:textSize="13sp"
+        android:textColor="#2196F3"
+        android:layout_marginBottom="8dp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvScanResults"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#F5F5F5"
+        android:clipToPadding="false"
+        android:padding="4dp" />
+
+</LinearLayout>

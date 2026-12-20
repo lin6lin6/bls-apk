@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothLeAdvertiser;
 import android.bluetooth.BluetoothLeScanner;
@@ -48,8 +49,10 @@ public class ScanService extends Service {
     private static final String TAG = "BLS-Scan";
     private static final String CHANNEL_ID = "bls_scan_channel";
     private static final int NOTIFICATION_ID = 1001;
-    private static final long BATCH_INTERVAL_MS = 3000;   // 批量上报间隔 3s
-    private static final long HEARTBEAT_INTERVAL_MS = 15000; // 心跳 15s
+    private static final long BATCH_INTERVAL_MS = 3000;
+    private static final long HEARTBEAT_INTERVAL_MS = 15000;
+    private static final int RSSI_THRESHOLD = -85;      // RSSI 过滤阈值
+    private static final int STABLE_COUNT = 3;          // 连续N次才稳定
 
     private String serverUrl = "http://192.168.1.200:8080";
     private String gatewayId = "gw_android";
@@ -61,17 +64,21 @@ public class ScanService extends Service {
     private ScanCallback scanCallback;
     private ScheduledExecutorService scheduler;
     private PowerManager.WakeLock wakeLock;
-
-    private boolean broadcastMode = false;
+    private boolean classicDiscoveryStarted = false;
 
     private int scanCount = 0;
     private int scanRetryCount = 0;
     private static final int MAX_SCAN_RETRIES = 5;
-    private final Map<String, Long> deviceMap = new ConcurrentHashMap<>();
+
+    // 设备稳定计数：mac → 连续RSSI达标次数
+    private final Map<String, Integer> stableCountMap = new ConcurrentHashMap<>();
     // 批量缓冲：mac → ScanItem
     private final Map<String, ScanItem> batchBuffer = new ConcurrentHashMap<>();
+    // 最近扫描结果（供UI轮询）
+    private volatile List<ScanItem> latestResults = new ArrayList<>();
+    // 标注映射：mac → personName
+    private final Map<String, String> labelMap = new ConcurrentHashMap<>();
 
-    // 本地日志文件，方便 adb pull 排查
     private File logFile;
 
     static class ScanItem {
@@ -79,6 +86,7 @@ public class ScanService extends Service {
         String name;
         int rssi;
         long ts;
+        String personName; // 标注的人员名
         ScanItem(String mac, String name, int rssi, long ts) {
             this.mac = mac; this.name = name; this.rssi = rssi; this.ts = ts;
         }
@@ -100,22 +108,24 @@ public class ScanService extends Service {
     public void onCreate() {
         super.onCreate();
         Log.d(TAG, "ScanService 创建");
-
         scheduler = Executors.newScheduledThreadPool(2);
 
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm != null) {
-            bluetoothAdapter = bm.getAdapter();
-        }
-        if (bluetoothAdapter != null) {
-            bleScanner = bluetoothAdapter.getBluetoothLeScanner();
-        }
+        if (bm != null) bluetoothAdapter = bm.getAdapter();
+        if (bluetoothAdapter != null) bleScanner = bluetoothAdapter.getBluetoothLeScanner();
 
         createNotificationChannel();
 
-        // 注册蓝牙状态变化广播，蓝牙开启后自动恢复扫描
+        // 蓝牙状态变化广播
         IntentFilter btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         registerReceiver(btStateReceiver, btFilter);
+
+        // 经典蓝牙设备发现广播
+        IntentFilter classicFilter = new IntentFilter();
+        classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED);
+        classicFilter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+        classicFilter.addAction(BluetoothDevice.ACTION_FOUND);
+        registerReceiver(classicDiscoveryReceiver, classicFilter);
     }
 
     private final BroadcastReceiver btStateReceiver = new BroadcastReceiver() {
@@ -125,13 +135,55 @@ public class ScanService extends Service {
                 int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
                 if (state == BluetoothAdapter.STATE_ON) {
                     Log.d(TAG, "蓝牙已开启，恢复扫描");
-                    logToFile("蓝牙已开启，恢复扫描");
                     scanRetryCount = 0;
                     startBleScan();
+                    startClassicDiscovery();
                 }
             }
         }
     };
+
+    /** 经典蓝牙设备发现广播接收器 */
+    private final BroadcastReceiver classicDiscoveryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (BluetoothDevice.ACTION_FOUND.equals(action)) {
+                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (device != null) {
+                    short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+                    String address = device.getAddress();
+                    String name = device.getName();
+                    if (name == null) name = "未知设备";
+                    // 经典蓝牙 RSSI 通常是 -100~-60，阈值放宽到 -90
+                    if (rssi != Short.MIN_VALUE && rssi >= -90) {
+                        processScanResult(address, name, (int) rssi);
+                    }
+                }
+            } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
+                Log.d(TAG, "经典蓝牙发现完成，12s 后重新开始");
+                // 经典蓝牙发现是单次性的，需要周期性重启
+                scheduler.schedule(() -> startClassicDiscovery(), 12, TimeUnit.SECONDS);
+            }
+        }
+    };
+
+    /** 启动经典蓝牙设备发现（扫经典蓝牙设备：耳机/手环/老设备） */
+    private void startClassicDiscovery() {
+        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) return;
+        if (bluetoothAdapter.isDiscovering()) return; // 已在发现中
+        try {
+            boolean started = bluetoothAdapter.startDiscovery();
+            classicDiscoveryStarted = started;
+            Log.d(TAG, "经典蓝牙发现已启动: " + started);
+            if (!started) {
+                // 失败则 5s 后重试
+                scheduler.schedule(() -> startClassicDiscovery(), 5, TimeUnit.SECONDS);
+            }
+        } catch (SecurityException e) {
+            Log.e(TAG, "经典蓝牙发现权限不足: " + e.getMessage());
+        }
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -139,67 +191,71 @@ public class ScanService extends Service {
         if (intent != null) {
             serverUrl = intent.getStringExtra("server_url");
             gatewayId = intent.getStringExtra("gateway_id");
+            // 标注数据同步
+            String labelsJson = intent.getStringExtra("labels");
+            if (labelsJson != null) {
+                parseLabels(labelsJson);
+            }
         }
         if (serverUrl == null || serverUrl.isEmpty()) serverUrl = "http://192.168.1.200:8080";
         if (gatewayId == null || gatewayId.isEmpty()) gatewayId = "gw_android";
 
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
         startBleScan();
+        startClassicDiscovery();
         startBatchReport();
         startHeartbeat();
 
-        // 广播模式：目标手机主动发 BLE 信号
-        if (broadcastMode) {
-            startBleAdvertise();
-        }
-
-        // 持续 WakeLock，防止休眠
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BLS:WakeLock");
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(); // 持续持有
+            wakeLock.acquire();
         }
 
         return START_STICKY;
     }
 
+    /** 解析标注 JSON: {"mac1":"张三","mac2":"李四"} */
+    private void parseLabels(String json) {
+        try {
+            // 简单解析，避免引入 JSON 库
+            json = json.trim();
+            if (json.startsWith("{")) json = json.substring(1);
+            if (json.endsWith("}")) json = json.substring(0, json.length() - 1);
+            String[] pairs = json.split(",");
+            for (String pair : pairs) {
+                String[] kv = pair.split(":", 2);
+                if (kv.length == 2) {
+                    String mac = kv[0].trim().replace("\"", "");
+                    String name = kv[1].trim().replace("\"", "");
+                    if (!mac.isEmpty()) labelMap.put(mac, name);
+                }
+            }
+            Log.d(TAG, "标注数据加载: " + labelMap.size() + " 条");
+        } catch (Exception e) {
+            Log.e(TAG, "解析标注数据失败: " + e.getMessage());
+        }
+    }
+
     private void startBleScan() {
-        // 每次启动重新获取适配器，避免 onCreate 时蓝牙未就绪
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm == null) {
-            Log.e(TAG, "BluetoothManager 不可用");
-            updateNotification("蓝牙服务不可用，请检查系统蓝牙");
-            return;
-        }
+        if (bm == null) { updateNotification("蓝牙服务不可用"); return; }
         bluetoothAdapter = bm.getAdapter();
-        if (bluetoothAdapter == null) {
-            Log.e(TAG, "蓝牙适配器不可用");
-            updateNotification("蓝牙适配器不可用，请检查蓝牙硬件");
-            return;
-        }
-        Log.d(TAG, "蓝牙适配器状态: enabled=" + bluetoothAdapter.isEnabled()
-            + " state=" + bluetoothAdapter.getState());
+        if (bluetoothAdapter == null) { updateNotification("蓝牙适配器不可用"); return; }
 
         if (!bluetoothAdapter.isEnabled()) {
-            Log.e(TAG, "蓝牙未开启，通知用户手动开启");
-            logToFile("蓝牙未开启，等待用户手动开启");
             updateNotification("⚠️ 请手动开启手机蓝牙，开启后自动恢复扫描");
-            // 不再尝试 startActivity（Service 上下文会静默失败）
-            // 蓝牙开启后由 btStateReceiver 自动恢复
             return;
         }
 
         bleScanner = bluetoothAdapter.getBluetoothLeScanner();
         if (bleScanner == null) {
-            Log.e(TAG, "BLE 扫描器不可用（可能蓝牙未完全就绪）");
-            updateNotification("BLE 扫描器不可用，3s 后重试...");
             scanRetryCount++;
             scheduler.schedule(this::startBleScan, 3, TimeUnit.SECONDS);
             return;
         }
 
-        // 先停掉旧回调再启动新扫描
         if (scanCallback != null) {
             try { bleScanner.stopScan(scanCallback); } catch (Exception ignored) {}
         }
@@ -207,44 +263,21 @@ public class ScanService extends Service {
         scanCallback = new ScanCallback() {
             @Override
             public void onScanResult(int callbackType, ScanResult result) {
-                String address = result.getDevice().getAddress();
-                String name = result.getDevice().getName();
-                if (name == null) name = "未知设备";
-                int rssi = result.getRssi();
-                long ts = System.currentTimeMillis();
-
-                deviceMap.put(address, ts);
-                scanCount++;
-
-                // 放入批量缓冲（同 mac 取最新）
-                batchBuffer.put(address, new ScanItem(address, name, rssi, ts));
-
-                Log.d(TAG, "扫描到设备: " + address + " RSSI=" + rssi + " name=" + name);
+                processScanResult(result.getDevice().getAddress(),
+                    result.getDevice().getName(), result.getRssi());
             }
 
             @Override
             public void onBatchScanResults(List<ScanResult> results) {
-                Log.d(TAG, "批量扫描结果: " + results.size() + " 个设备");
                 for (ScanResult result : results) {
-                    String address = result.getDevice().getAddress();
-                    String name = result.getDevice().getName();
-                    if (name == null) name = "未知设备";
-                    int rssi = result.getRssi();
-                    long ts = System.currentTimeMillis();
-
-                    deviceMap.put(address, ts);
-                    scanCount++;
-                    batchBuffer.put(address, new ScanItem(address, name, rssi, ts));
-
-                    Log.d(TAG, "批量扫描到设备: " + address + " RSSI=" + rssi + " name=" + name);
+                    processScanResult(result.getDevice().getAddress(),
+                        result.getDevice().getName(), result.getRssi());
                 }
             }
 
             @Override
             public void onScanFailed(int errorCode) {
-                Log.e(TAG, "扫描失败，错误码: " + errorCode + "，重试 " + scanRetryCount + "/" + MAX_SCAN_RETRIES);
-                updateNotification("扫描失败，错误码: " + errorCode + "，重试中...");
-                // 自动重试扫描
+                Log.e(TAG, "扫描失败: " + errorCode);
                 if (scanRetryCount < MAX_SCAN_RETRIES) {
                     scanRetryCount++;
                     scheduler.schedule(() -> {
@@ -253,91 +286,116 @@ public class ScanService extends Service {
                         }
                         startBleScan();
                     }, 2000, TimeUnit.MILLISECONDS);
-                } else {
-                    updateNotification("扫描失败已达最大重试次数，请重启应用");
                 }
             }
         };
 
-        // 设置扫描参数：低延迟模式，不设过滤器（扫所有BLE设备）
         ScanSettings settings = new ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0)  // 立即回调，不批量延迟
+            .setReportDelay(0)
             .build();
 
         try {
             bleScanner.startScan(null, settings, scanCallback);
-            Log.d(TAG, "BLE 扫描已启动 (scanMode=LOW_LATENCY, reportDelay=0)");
-            logToFile("BLE 扫描已启动 scanMode=LOW_LATENCY reportDelay=0");
+            Log.d(TAG, "BLE 扫描已启动");
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
         } catch (Exception e) {
-            Log.e(TAG, "startScan 异常: " + e.getMessage(), e);
-            logToFile("startScan 异常: " + e.getMessage());
-            updateNotification("扫描启动异常: " + e.getMessage());
+            Log.e(TAG, "startScan 异常: " + e.getMessage());
         }
     }
 
-    /** 开启 BLE 广播：目标手机主动发信号，让网关扫到 */
-    private void startBleAdvertise() {
-        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bm == null) return;
-        bluetoothAdapter = bm.getAdapter();
-        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) return;
+    /** 处理单条扫描结果：RSSI 过滤 + 稳定性过滤 + 入缓冲 */
+    private void processScanResult(String address, String name, int rssi) {
+        if (name == null) name = "未知设备";
+        long ts = System.currentTimeMillis();
 
-        bleAdvertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
-        if (bleAdvertiser == null) {
-            Log.e(TAG, "BLE 广播器不可用");
-            updateNotification("BLE 广播器不可用");
+        // RSSI 过滤：太弱的信号丢弃
+        if (rssi < RSSI_THRESHOLD) {
             return;
         }
 
-        if (advertiseCallback != null) {
-            try { bleAdvertiser.stopAdvertising(advertiseCallback); } catch (Exception ignored) {}
+        // 稳定性过滤：连续 STABLE_COUNT 次达标才接受
+        Integer count = stableCountMap.get(address);
+        if (count == null) count = 0;
+        count++;
+        if (count < STABLE_COUNT) {
+            stableCountMap.put(address, count);
+            return;
+        }
+        stableCountMap.put(address, count);
+
+        scanCount++;
+        ScanItem item = new ScanItem(address, name, rssi, ts);
+        item.personName = labelMap.get(address);
+        batchBuffer.put(address, item);
+
+        // 更新最近结果列表（供UI）
+        synchronized (latestResults) {
+            boolean found = false;
+            for (int i = 0; i < latestResults.size(); i++) {
+                if (latestResults.get(i).mac.equals(address)) {
+                    latestResults.set(i, item);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) latestResults.add(item);
         }
 
-        advertiseCallback = new AdvertiseCallback() {
-            @Override
-            public void onStartSuccess(AdvertiseSettings settingsInEffect) {
-                Log.d(TAG, "BLE 广播已启动");
-                updateNotification("广播模式 · 正在发送 BLE 信号");
-            }
-            @Override
-            public void onStartFailure(int errorCode) {
-                Log.e(TAG, "BLE 广播失败: " + errorCode);
-                updateNotification("广播失败，错误码: " + errorCode);
-            }
-        };
+        Log.d(TAG, "扫描到设备: " + address + " RSSI=" + rssi + " name=" + name
+            + (item.personName != null ? " [" + item.personName + "]" : ""));
+    }
 
-        AdvertiseSettings settings = new AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false)
-            .build();
-
-        AdvertiseData data = new AdvertiseData.Builder()
-            .setIncludeDeviceName(true)
-            .setIncludeTxPowerLevel(false)
-            .addServiceUuid(ParcelUuid.fromString("0000BLS0-0000-1000-8000-00805F9B34FB"))
-            .build();
-
-        try {
-            bleAdvertiser.startAdvertising(settings, data, advertiseCallback);
-        } catch (Exception e) {
-            Log.e(TAG, "广播启动异常: " + e.getMessage());
+    /** 供 UI 轮询获取最近扫描结果 */
+    public List<ScanItem> getLatestResults() {
+        synchronized (latestResults) {
+            return new ArrayList<>(latestResults);
         }
     }
 
-    /** 批量上报：每 3s 将缓冲区数据打包 POST /api/scan */
+    /** 设置标注 */
+    public void setLabel(String mac, String personName) {
+        labelMap.put(mac, personName);
+        // 更新已缓存的 ScanItem
+        synchronized (latestResults) {
+            for (ScanItem item : latestResults) {
+                if (item.mac.equals(mac)) {
+                    item.personName = personName;
+                    break;
+                }
+            }
+        }
+        Log.d(TAG, "标注: " + mac + " → " + personName);
+    }
+
+    /** 导出扫描数据为 CSV */
+    public String exportCsv() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("MAC,名称,RSSI,时间戳,标注\n");
+        synchronized (latestResults) {
+            for (ScanItem item : latestResults) {
+                sb.append(item.mac).append(",")
+                  .append(item.name != null ? item.name.replace(",", " ") : "").append(",")
+                  .append(item.rssi).append(",")
+                  .append(item.ts).append(",")
+                  .append(item.personName != null ? item.personName : "").append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
     private void startBatchReport() {
         scheduler.scheduleAtFixedRate(() -> {
-            if (batchBuffer.isEmpty()) return;
-            List<ScanItem> items = new ArrayList<>(batchBuffer.values());
-            batchBuffer.clear();
+            List<ScanItem> items;
+            synchronized (batchBuffer) {
+                if (batchBuffer.isEmpty()) return;
+                items = new ArrayList<>(batchBuffer.values());
+                batchBuffer.clear();
+            }
             reportBatch(items);
         }, BATCH_INTERVAL_MS, BATCH_INTERVAL_MS, TimeUnit.MILLISECONDS);
     }
 
-    /** 心跳：每 15s POST /api/gateway/register */
     private void startHeartbeat() {
         scheduler.scheduleAtFixedRate(() -> {
             try {
@@ -348,21 +406,17 @@ public class ScanService extends Service {
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
-                String json = String.format(
-                    "{\"gateway_id\":\"%s\",\"name\":\"%s\"}",
-                    gatewayId, "安卓网关-" + gatewayId
-                );
+                String json = String.format("{\"gateway_id\":\"%s\",\"name\":\"%s\"}",
+                    gatewayId, "安卓网关-" + gatewayId);
                 conn.getOutputStream().write(json.getBytes());
-                int code = conn.getResponseCode();
+                conn.getResponseCode();
                 conn.disconnect();
-                Log.d(TAG, "心跳: " + code);
             } catch (Exception e) {
                 Log.e(TAG, "心跳失败: " + e.getMessage());
             }
         }, 2000, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
     }
 
-    /** 批量上报到 /api/scan */
     private void reportBatch(List<ScanItem> items) {
         try {
             URL url = new URL(serverUrl + "/api/scan");
@@ -373,7 +427,6 @@ public class ScanService extends Service {
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
 
-            // 构建批量 JSON: {gateway_id, items:[{mac,rssi,ts}]}
             StringBuilder sb = new StringBuilder();
             sb.append("{\"gateway_id\":\"").append(gatewayId).append("\",\"items\":[");
             for (int i = 0; i < items.size(); i++) {
@@ -389,10 +442,9 @@ public class ScanService extends Service {
             os.write(sb.toString().getBytes());
             os.flush();
             os.close();
-
-            int code = conn.getResponseCode();
+            conn.getResponseCode();
             conn.disconnect();
-            Log.d(TAG, "批量上报 " + items.size() + " 条: " + code);
+            Log.d(TAG, "批量上报 " + items.size() + " 条");
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备 · 上报 " + items.size() + " 条");
         } catch (Exception e) {
             Log.e(TAG, "批量上报失败: " + e.getMessage());
@@ -402,8 +454,7 @@ public class ScanService extends Service {
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "BLS 扫描服务", NotificationManager.IMPORTANCE_HIGH
-            );
+                CHANNEL_ID, "BLS 扫描服务", NotificationManager.IMPORTANCE_HIGH);
             channel.setDescription("蓝牙网关扫描服务");
             channel.enableVibration(false);
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -416,8 +467,7 @@ public class ScanService extends Service {
         notifIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
             this, 0, notifIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_IMMUTABLE : 0)
-        );
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_IMMUTABLE : 0));
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("BLS 蓝牙网关")
             .setContentText(text)
@@ -429,29 +479,22 @@ public class ScanService extends Service {
 
     private void updateNotification(String text) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, buildNotification(text));
-        }
+        if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification(text));
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
-        Log.d(TAG, "ScanService 销毁");
         try { unregisterReceiver(btStateReceiver); } catch (Exception ignored) {}
-        if (bleScanner != null && scanCallback != null) {
-            bleScanner.stopScan(scanCallback);
+        try { unregisterReceiver(classicDiscoveryReceiver); } catch (Exception ignored) {}
+        if (bluetoothAdapter != null && bluetoothAdapter.isDiscovering()) {
+            bluetoothAdapter.cancelDiscovery();
         }
-        if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
-        }
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        if (bleScanner != null && scanCallback != null) bleScanner.stopScan(scanCallback);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (scheduler != null) scheduler.shutdownNow();
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
+    public IBinder onBind(Intent intent) { return null; }
 }

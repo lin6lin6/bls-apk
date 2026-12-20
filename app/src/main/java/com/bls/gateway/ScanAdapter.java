@@ -8,54 +8,83 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
-/** 扫描结果适配器：显示 MAC / RSSI / 标注人员，点击可标注 */
-public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.VH> {
+public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
 
-    public interface OnItemClick {
-        void onClick(MainActivity.ScanItem item);
+    public static class ScanResult {
+        public String mac;
+        public String name;
+        public int rssi;
+        public String personName; // 标注的人员名，null=未标注
     }
 
-    private final List<MainActivity.ScanItem> items;
-    private final OnItemClick click;
+    private final List<ScanResult> results = new ArrayList<>();
+    private final OnItemClickListener listener;
 
-    ScanAdapter(List<MainActivity.ScanItem> items, OnItemClick click) {
-        this.items = items;
-        this.click = click;
+    public interface OnItemClickListener {
+        void onItemClick(ScanResult result, int position);
+    }
+
+    public ScanAdapter(OnItemClickListener listener) {
+        this.listener = listener;
+    }
+
+    public void updateResults(List<ScanResult> newResults) {
+        results.clear();
+        results.addAll(newResults);
+        notifyDataSetChanged();
+    }
+
+    public void updateLabel(String mac, String personName) {
+        for (int i = 0; i < results.size(); i++) {
+            if (results.get(i).mac.equals(mac)) {
+                results.get(i).personName = personName;
+                notifyItemChanged(i);
+                return;
+            }
+        }
     }
 
     @NonNull
     @Override
-    public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View v = LayoutInflater.from(parent.getContext())
-            .inflate(android.R.layout.simple_list_item_2, parent, false);
-        return new VH(v);
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext())
+            .inflate(R.layout.item_scan_result, parent, false);
+        return new ViewHolder(view);
     }
 
     @Override
-    public void onBindViewHolder(@NonNull VH h, int pos) {
-        MainActivity.ScanItem item = items.get(pos);
-        String person = item.personName != null ? item.personName : "未标注";
-        String time = new SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            .format(new Date(item.ts));
-        h.text1.setText(item.mac + "  [" + item.rssi + "dBm]  " + person);
-        h.text2.setText(item.name + " · " + time);
-        h.itemView.setOnClickListener(v -> click.onClick(item));
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        ScanResult r = results.get(position);
+        holder.tvName.setText(r.name != null && !r.name.isEmpty() ? r.name : "未知设备");
+        holder.tvMac.setText(r.mac);
+        holder.tvRssi.setText(r.rssi + " dBm");
+
+        if (r.personName != null && !r.personName.isEmpty()) {
+            holder.tvLabel.setVisibility(View.VISIBLE);
+            holder.tvLabel.setText(r.personName);
+        } else {
+            holder.tvLabel.setVisibility(View.GONE);
+        }
+
+        holder.itemView.setOnClickListener(v -> listener.onItemClick(r, position));
     }
 
     @Override
-    public int getItemCount() { return items.size(); }
+    public int getItemCount() {
+        return results.size();
+    }
 
-    static class VH extends RecyclerView.ViewHolder {
-        TextView text1, text2;
-        VH(View v) {
+    static class ViewHolder extends RecyclerView.ViewHolder {
+        TextView tvName, tvMac, tvRssi, tvLabel;
+        ViewHolder(View v) {
             super(v);
-            text1 = v.findViewById(android.R.id.text1);
-            text2 = v.findViewById(android.R.id.text2);
+            tvName = v.findViewById(R.id.tvDeviceName);
+            tvMac = v.findViewById(R.id.tvDeviceMac);
+            tvRssi = v.findViewById(R.id.tvRssi);
+            tvLabel = v.findViewById(R.id.tvLabel);
         }
     }
 }
