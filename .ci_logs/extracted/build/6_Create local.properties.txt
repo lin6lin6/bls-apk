@@ -1,0 +1,11 @@
+﻿2026-12-20T03:53:39.1132160Z ##[group]Run echo "sdk.dir=${ANDROID_HOME}" > local.properties
+2026-12-20T03:53:39.1132694Z [36;1mecho "sdk.dir=${ANDROID_HOME}" > local.properties[0m
+2026-12-20T03:53:39.1133066Z [36;1mcat local.properties[0m
+2026-12-20T03:53:39.1173122Z shell: /usr/bin/bash -e {0}
+2026-12-20T03:53:39.1173417Z env:
+2026-12-20T03:53:39.1173755Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:39.1174273Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:39.1174695Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-20T03:53:39.1175007Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-20T03:53:39.1175304Z ##[endgroup]
+2026-12-20T03:53:39.1265633Z sdk.dir=/usr/local/lib/android/sdk

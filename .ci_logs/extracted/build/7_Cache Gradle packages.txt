@@ -1,0 +1,28 @@
+﻿2026-12-20T03:53:39.2250487Z ##[group]Run actions/cache@v4
+2026-12-20T03:53:39.2251667Z with:
+2026-12-20T03:53:39.2251945Z   path: ~/.gradle/caches
+~/.gradle/wrapper/dists
+
+2026-12-20T03:53:39.2252460Z   key: Linux-gradle-0ee3cfb14c564d04fe0c6e4addd7ab0392e8584ad310549d0ca2f64bb9d8dc2b
+2026-12-20T03:53:39.2252922Z   restore-keys: Linux-gradle-
+2026-12-20T03:53:39.2253186Z   enableCrossOsArchive: false
+2026-12-20T03:53:39.2253445Z   fail-on-cache-miss: false
+2026-12-20T03:53:39.2253693Z   lookup-only: false
+2026-12-20T03:53:39.2254142Z   save-always: false
+2026-12-20T03:53:39.2254365Z env:
+2026-12-20T03:53:39.2254681Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:39.2255178Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-20T03:53:39.2255589Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-20T03:53:39.2255906Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-20T03:53:39.2256196Z ##[endgroup]
+2026-12-20T03:53:39.3326258Z (node:2632) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-20T03:53:39.3327656Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-20T03:53:39.4359546Z Cache hit for restore-key: Linux-gradle-cce5de37311cf5c0e7470c70a7a5bcd8258f1adc4bf8aef41f8ed2937c6bf04a
+2026-12-20T03:53:39.4473112Z (node:2632) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-20T03:53:40.5555409Z Received 159383552 of 413163949 (38.6%), 151.8 MBs/sec
+2026-12-20T03:53:41.5551932Z Received 398458880 of 413163949 (96.4%), 189.9 MBs/sec
+2026-12-20T03:53:41.7608083Z Received 413163949 of 413163949 (100.0%), 178.5 MBs/sec
+2026-12-20T03:53:41.7609926Z Cache Size: ~394 MB (413163949 B)
+2026-12-20T03:53:41.7722122Z [command]/usr/bin/tar -xf /home/runner/work/_temp/a3423b4b-a14a-421e-80da-a257a50f95e7/cache.tzst -P -C /home/runner/work/bls-apk/bls-apk --use-compress-program unzstd
+2026-12-20T03:53:43.2576172Z Cache restored successfully
+2026-12-20T03:53:43.2843191Z Cache restored from key: Linux-gradle-cce5de37311cf5c0e7470c70a7a5bcd8258f1adc4bf8aef41f8ed2937c6bf04a

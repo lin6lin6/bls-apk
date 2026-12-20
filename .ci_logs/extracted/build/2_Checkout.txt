@@ -1,0 +1,73 @@
+﻿2026-12-20T03:53:23.1405858Z ##[group]Run actions/checkout@v4
+2026-12-20T03:53:23.1407110Z with:
+2026-12-20T03:53:23.1407739Z   repository: lin6lin6/bls-apk
+2026-12-20T03:53:23.1412421Z   token: ***
+2026-12-20T03:53:23.1413076Z   ssh-strict: true
+2026-12-20T03:53:23.1413731Z   ssh-user: git
+2026-12-20T03:53:23.1414362Z   persist-credentials: true
+2026-12-20T03:53:23.1415026Z   clean: true
+2026-12-20T03:53:23.1415687Z   sparse-checkout-cone-mode: true
+2026-12-20T03:53:23.1416482Z   fetch-depth: 1
+2026-12-20T03:53:23.1417114Z   fetch-tags: false
+2026-12-20T03:53:23.1417730Z   show-progress: true
+2026-12-20T03:53:23.1418343Z   lfs: false
+2026-12-20T03:53:23.1419007Z   submodules: false
+2026-12-20T03:53:23.1419659Z   set-safe-directory: true
+2026-12-20T03:53:23.1420319Z   allow-unsafe-pr-checkout: false
+2026-12-20T03:53:23.1421730Z ##[endgroup]
+2026-12-20T03:53:23.2615930Z Syncing repository: lin6lin6/bls-apk
+2026-12-20T03:53:23.2619068Z ##[group]Getting Git version info
+2026-12-20T03:53:23.2620389Z Working directory is '/home/runner/work/bls-apk/bls-apk'
+2026-12-20T03:53:23.2622535Z [command]/usr/bin/git version
+2026-12-20T03:53:23.2623433Z git version 2.56.1
+2026-12-20T03:53:23.2626162Z ##[endgroup]
+2026-12-20T03:53:23.2632848Z Temporarily overriding HOME='/home/runner/work/_temp/f3a2f2b3-b853-4f98-ae3a-ef34ee1fc59f' before making global git config changes
+2026-12-20T03:53:23.2635449Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-20T03:53:23.2637494Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/bls-apk/bls-apk
+2026-12-20T03:53:23.2640390Z Deleting the contents of '/home/runner/work/bls-apk/bls-apk'
+2026-12-20T03:53:23.2645106Z ##[group]Initializing the repository
+2026-12-20T03:53:23.2646402Z [command]/usr/bin/git init /home/runner/work/bls-apk/bls-apk
+2026-12-20T03:53:23.2744980Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-20T03:53:23.2747024Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-20T03:53:23.2748945Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-20T03:53:23.2750469Z hint: call:
+2026-12-20T03:53:23.2751402Z hint:
+2026-12-20T03:53:23.2752276Z hint: 	git config --global init.defaultBranch <name>
+2026-12-20T03:53:23.2753482Z hint:
+2026-12-20T03:53:23.2754533Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-20T03:53:23.2756236Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-20T03:53:23.2757570Z hint:
+2026-12-20T03:53:23.2758280Z hint: 	git branch -m <name>
+2026-12-20T03:53:23.2759139Z hint:
+2026-12-20T03:53:23.2760260Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-20T03:53:23.2762234Z Initialized empty Git repository in /home/runner/work/bls-apk/bls-apk/.git/
+2026-12-20T03:53:23.2769618Z [command]/usr/bin/git remote add origin https://github.com/lin6lin6/bls-apk
+2026-12-20T03:53:23.2839188Z ##[endgroup]
+2026-12-20T03:53:23.2840664Z ##[group]Disabling automatic garbage collection
+2026-12-20T03:53:23.2843007Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-20T03:53:23.2895931Z ##[endgroup]
+2026-12-20T03:53:23.2897062Z ##[group]Setting up auth
+2026-12-20T03:53:23.2905230Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-20T03:53:23.2946411Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-20T03:53:23.3448295Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-20T03:53:23.3496229Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-20T03:53:23.3805515Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-20T03:53:23.3846202Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-20T03:53:23.4156524Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-20T03:53:23.4202435Z ##[endgroup]
+2026-12-20T03:53:23.4204062Z ##[group]Fetching the repository
+2026-12-20T03:53:23.4215239Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +3c1bfe78da9df966c90ab16424cfcb20c1652034:refs/remotes/origin/bls-apk
+2026-12-20T03:53:24.5869434Z From https://github.com/lin6lin6/bls-apk
+2026-12-20T03:53:24.5873442Z  * [new ref]         3c1bfe78da9df966c90ab16424cfcb20c1652034 -> origin/bls-apk
+2026-12-20T03:53:24.5879319Z ##[endgroup]
+2026-12-20T03:53:24.5881776Z ##[group]Determining the checkout info
+2026-12-20T03:53:24.5884300Z ##[endgroup]
+2026-12-20T03:53:24.5887700Z [command]/usr/bin/git sparse-checkout disable
+2026-12-20T03:53:24.5947604Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-20T03:53:24.5982888Z ##[group]Checking out the ref
+2026-12-20T03:53:24.5986459Z [command]/usr/bin/git checkout --progress --force -B bls-apk refs/remotes/origin/bls-apk
+2026-12-20T03:53:24.6467168Z Switched to a new branch 'bls-apk'
+2026-12-20T03:53:24.6472273Z branch 'bls-apk' set up to track 'origin/bls-apk'.
+2026-12-20T03:53:24.6481995Z ##[endgroup]
+2026-12-20T03:53:24.6533116Z [command]/usr/bin/git log -1 --format=%H
+2026-12-20T03:53:24.6562018Z 3c1bfe78da9df966c90ab16424cfcb20c1652034
