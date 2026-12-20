@@ -399,14 +399,22 @@ public class ScanService extends Service {
         if (scanRecord == null) return rawMac;
 
         // 1. 优先从 Manufacturer Data 提取（最稳定，自定义编码）
-        byte[] mfrData = scanRecord.getManufacturerSpecificData();
-        if (mfrData != null && mfrData.length >= 4) {
-            // 取前 4 字节作为设备唯一标识（十六进制）
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < Math.min(4, mfrData.length); i++) {
-                sb.append(String.format("%02x", mfrData[i] & 0xFF));
+        android.util.SparseArray<byte[]> mfrData = scanRecord.getManufacturerSpecificData();
+        if (mfrData != null && mfrData.size() > 0) {
+            // 取第一个非空的 Manufacturer Data
+            for (int i = 0; i < mfrData.size(); i++) {
+                int mfrId = mfrData.keyAt(i);
+                byte[] data = mfrData.valueAt(i);
+                if (data != null && data.length >= 4) {
+                    // 用厂商ID + 前4字节数据作为设备唯一标识
+                    StringBuilder sb = new StringBuilder();
+                    sb.append(String.format("%04x", mfrId));
+                    for (int j = 0; j < Math.min(4, data.length); j++) {
+                        sb.append(String.format("%02x", data[j] & 0xFF));
+                    }
+                    return "MFR:" + sb.toString();
+                }
             }
-            return "MFR:" + sb.toString();
         }
 
         // 2. 从 Service UUID 提取
