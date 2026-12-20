@@ -7,7 +7,11 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.BluetoothLeAdvertiser;
+import android.bluetooth.BluetoothLeScanner;
+import android.bluetooth.le.AdvertiseCallback;
+import android.bluetooth.le.AdvertiseData;
+import android.bluetooth.le.AdvertiseSettings;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
@@ -17,6 +21,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.ParcelUuid;
 import android.os.PowerManager;
 import android.util.Log;
 
@@ -51,9 +56,13 @@ public class ScanService extends Service {
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
+    private BluetoothLeAdvertiser bleAdvertiser;
+    private AdvertiseCallback advertiseCallback;
     private ScanCallback scanCallback;
     private ScheduledExecutorService scheduler;
     private PowerManager.WakeLock wakeLock;
+
+    private boolean broadcastMode = false;
 
     private int scanCount = 0;
     private int scanRetryCount = 0;
@@ -138,6 +147,11 @@ public class ScanService extends Service {
         startBleScan();
         startBatchReport();
         startHeartbeat();
+
+        // 广播模式：目标手机主动发 BLE 信号
+        if (broadcastMode) {
+            startBleAdvertise();
+        }
 
         // 持续 WakeLock，防止休眠
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -260,6 +274,56 @@ public class ScanService extends Service {
             Log.e(TAG, "startScan 异常: " + e.getMessage(), e);
             logToFile("startScan 异常: " + e.getMessage());
             updateNotification("扫描启动异常: " + e.getMessage());
+        }
+    }
+
+    /** 开启 BLE 广播：目标手机主动发信号，让网关扫到 */
+    private void startBleAdvertise() {
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        if (bm == null) return;
+        bluetoothAdapter = bm.getAdapter();
+        if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) return;
+
+        bleAdvertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
+        if (bleAdvertiser == null) {
+            Log.e(TAG, "BLE 广播器不可用");
+            updateNotification("BLE 广播器不可用");
+            return;
+        }
+
+        if (advertiseCallback != null) {
+            try { bleAdvertiser.stopAdvertising(advertiseCallback); } catch (Exception ignored) {}
+        }
+
+        advertiseCallback = new AdvertiseCallback() {
+            @Override
+            public void onStartSuccess(AdvertiseSettings settingsInEffect) {
+                Log.d(TAG, "BLE 广播已启动");
+                updateNotification("广播模式 · 正在发送 BLE 信号");
+            }
+            @Override
+            public void onStartFailure(int errorCode) {
+                Log.e(TAG, "BLE 广播失败: " + errorCode);
+                updateNotification("广播失败，错误码: " + errorCode);
+            }
+        };
+
+        AdvertiseSettings settings = new AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(false)
+            .build();
+
+        AdvertiseData data = new AdvertiseData.Builder()
+            .setIncludeDeviceName(true)
+            .setIncludeTxPowerLevel(false)
+            .addServiceUuid(ParcelUuid.fromString("0000BLS0-0000-1000-8000-00805F9B34FB"))
+            .build();
+
+        try {
+            bleAdvertiser.startAdvertising(settings, data, advertiseCallback);
+        } catch (Exception e) {
+            Log.e(TAG, "广播启动异常: " + e.getMessage());
         }
     }
 

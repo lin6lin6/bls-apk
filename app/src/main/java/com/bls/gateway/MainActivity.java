@@ -23,9 +23,11 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_GATEWAY_ID = "gateway_id";
 
-    private TextView tvStatus;
+    private TextView tvStatus, tvScanCount, tvScanResults;
     private EditText etServerUrl, etGatewayId;
-    private Button btnStart, btnStop, btnSaveConfig;
+    private Button btnStart, btnStop, btnSaveConfig, btnBroadcast;
+    private java.util.Timer updateTimer;
+    private boolean broadcasting = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -33,6 +35,8 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         tvStatus = findViewById(R.id.tvStatus);
+        tvScanCount = findViewById(R.id.tvScanCount);
+        tvScanResults = findViewById(R.id.tvScanResults);
         etServerUrl = findViewById(R.id.etServerUrl);
         etGatewayId = findViewById(R.id.etGatewayId);
         btnStart = findViewById(R.id.btnStart);
@@ -140,6 +144,7 @@ public class MainActivity extends AppCompatActivity {
         updateStatus("扫描服务已启动");
         btnStart.setEnabled(false);
         btnStop.setEnabled(true);
+        startScanResultPolling();
     }
 
     private void stopScanService() {

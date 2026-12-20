@@ -104,7 +104,56 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="停止扫描"
-            android:enabled="false" />
+            android:enabled="false"
+            android:layout_marginBottom="16dp" />
+
+        <Button
+            android:id="@+id/btnBroadcast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="开启 BLE 广播（被追踪手机用）"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="提示：被追踪的手机装此 App 点「开启广播」，网关手机点「开始扫描」即可扫到"
+            android:textSize="12sp"
+            android:textColor="#888888"
+            android:layout_marginBottom="16dp" />
+
+        <!-- 实时扫描结果 -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="实时扫描结果"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:id="@+id/tvScanCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="已发现: 0 个设备"
+            android:textSize="14sp"
+            android:textColor="#2196F3"
+            android:layout_marginBottom="8dp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="300dp"
+            android:background="#F5F5F5"
+            android:padding="8dp">
+
+            <TextView
+                android:id="@+id/tvScanResults"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="等待扫描..."
+                android:textSize="12sp"
+                android:typeface="monospace" />
+        </ScrollView>
 
     </LinearLayout>
 </ScrollView>
