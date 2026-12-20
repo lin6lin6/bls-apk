@@ -38,10 +38,11 @@ public class MainActivity extends AppCompatActivity {
 
     private TextView tvStatus;
     private EditText etServerUrl, etGatewayId;
-    private Button btnStart, btnStop, btnSaveConfig, btnExport;
+    private Button btnStart, btnStop, btnSaveConfig, btnExport, btnSettings;
     private RecyclerView rvScanResults;
     private ScanAdapter adapter;
     private java.util.Timer pollTimer;
+    private BlsConfig blsConfig;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,6 +59,7 @@ public class MainActivity extends AppCompatActivity {
         rvScanResults = findViewById(R.id.rvScanResults);
 
         // RecyclerView 初始化
+        blsConfig = new BlsConfig(this);
         adapter = new ScanAdapter((result, position) -> {
             // 点击设备 → 弹出标注对话框
             showLabelDialog(result);
@@ -83,6 +85,8 @@ public class MainActivity extends AppCompatActivity {
         btnStop.setOnClickListener(v -> stopScanService());
 
         btnExport.setOnClickListener(v -> exportScanData());
+
+        btnSettings.setOnClickListener(v -> showSettingsDialog());
 
         updateStatus("就绪，点击「开始扫描」");
     }
@@ -152,6 +156,13 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("server_url", url);
         intent.putExtra("gateway_id", gid);
         intent.putExtra("labels", labelsJson);
+        // 传递扫描配置
+        intent.putExtra("rssi_threshold", blsConfig.getRssiThreshold());
+        intent.putExtra("stable_count", blsConfig.getStableCount());
+        intent.putExtra("classic_interval", blsConfig.getClassicInterval());
+        intent.putExtra("scan_mode", blsConfig.getScanMode());
+        intent.putExtra("classic_enabled", blsConfig.isClassicEnabled());
+        intent.putExtra("ble_enabled", blsConfig.isBleEnabled());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent);
         } else {
@@ -278,5 +289,101 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateStatus(String msg) {
         tvStatus.setText(msg);
+    }
+
+    /** 高级设置对话框：扫描参数自定义 */
+    private void showSettingsDialog() {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("高级设置");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(40, 20, 40, 20);
+
+        // RSSI 阈值
+        TextView tvRssi = new TextView(this);
+        tvRssi.setText("RSSI 阈值（越低越灵敏，-100~-50）");
+        tvRssi.setTextSize(13f);
+        layout.addView(tvRssi);
+        final EditText etRssi = new EditText(this);
+        etRssi.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etRssi.setText(String.valueOf(blsConfig.getRssiThreshold()));
+        etRssi.setHint("-85");
+        layout.addView(etRssi);
+
+        // 稳定计数
+        TextView tvStable = new TextView(this);
+        tvStable.setText("稳定计数（1~10，越大越稳）");
+        tvStable.setTextSize(13f);
+        layout.addView(tvStable);
+        final EditText etStable = new EditText(this);
+        etStable.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etStable.setText(String.valueOf(blsConfig.getStableCount()));
+        etStable.setHint("1");
+        layout.addView(etStable);
+
+        // 经典发现间隔
+        TextView tvClassic = new TextView(this);
+        tvClassic.setText("经典蓝牙发现间隔（秒，2~30）");
+        tvClassic.setTextSize(13f);
+        layout.addView(tvClassic);
+        final EditText etClassic = new EditText(this);
+        etClassic.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        etClassic.setText(String.valueOf(blsConfig.getClassicInterval()));
+        etClassic.setHint("5");
+        layout.addView(etClassic);
+
+        // 扫描模式
+        TextView tvMode = new TextView(this);
+        tvMode.setText("BLE 扫描模式");
+        tvMode.setTextSize(13f);
+        layout.addView(tvMode);
+        final android.widget.Spinner spMode = new android.widget.Spinner(this);
+        String[] modes = {"低延迟（最灵敏）", "平衡", "低功耗（省电）"};
+        android.widget.ArrayAdapter<String> modeAdapter = new android.widget.ArrayAdapter<>(this,
+            android.R.layout.simple_spinner_dropdown_item, modes);
+        spMode.setAdapter(modeAdapter);
+        spMode.setSelection(blsConfig.getScanMode());
+        layout.addView(spMode);
+
+        // 经典蓝牙开关
+        final android.widget.CheckBox cbClassic = new android.widget.CheckBox(this);
+        cbClassic.setText("启用经典蓝牙发现");
+        cbClassic.setChecked(blsConfig.isClassicEnabled());
+        layout.addView(cbClassic);
+
+        // BLE 开关
+        final android.widget.CheckBox cbBle = new android.widget.CheckBox(this);
+        cbBle.setText("启用 BLE 扫描");
+        cbBle.setChecked(blsConfig.isBleEnabled());
+        layout.addView(cbBle);
+
+        builder.setView(layout);
+        builder.setPositiveButton("保存", (dialog, which) -> {
+            try {
+                int rssi = Integer.parseInt(etRssi.getText().toString().trim());
+                int stable = Integer.parseInt(etStable.getText().toString().trim());
+                int classic = Integer.parseInt(etClassic.getText().toString().trim());
+                int mode = spMode.getSelectedItemPosition();
+                blsConfig.save(rssi, stable, classic, mode,
+                    cbClassic.isChecked(), cbBle.isChecked());
+                Toast.makeText(this, "配置已保存", Toast.LENGTH_SHORT).show();
+                // 如果服务在运行，重启以应用新配置
+                if (btnStop.isEnabled()) {
+                    stopScanService();
+                    startScanService();
+                    Toast.makeText(this, "服务已重启以应用新配置", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Exception e) {
+                Toast.makeText(this, "参数错误: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+        builder.setNeutralButton("恢复默认", (dialog, which) -> {
+            blsConfig.reset();
+            Toast.makeText(this, "已恢复默认配置", Toast.LENGTH_SHORT).show();
+            showSettingsDialog(); // 刷新对话框
+        });
+        builder.setNegativeButton("取消", null);
+        builder.show();
     }
 }

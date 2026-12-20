@@ -73,6 +73,14 @@
             android:layout_weight="1"
             android:text="导出数据"
             android:layout_marginStart="6dp" />
+
+        <Button
+            android:id="@+id/btnSettings"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="高级设置"
+            android:layout_marginStart="6dp" />
     </LinearLayout>
 
     <!-- 状态区 -->

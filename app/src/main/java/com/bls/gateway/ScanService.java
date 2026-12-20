@@ -57,6 +57,14 @@ public class ScanService extends Service {
     private String serverUrl = "http://192.168.1.200:8080";
     private String gatewayId = "gw_android";
 
+    // 动态配置（从 Intent 传入，运行中可改）
+    private int rssiThreshold = -95;
+    private int stableCount = 1;
+    private int classicInterval = 5;
+    private int scanMode = 0; // 0=低延迟 1=平衡 2=低功耗
+    private boolean classicEnabled = true;
+    private boolean bleEnabled = true;
+
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
     private BluetoothLeAdvertiser bleAdvertiser;
@@ -169,9 +177,9 @@ public class ScanService extends Service {
                     }
                 }
             } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
-                Log.d(TAG, "经典蓝牙发现完成，5s 后重新开始");
+                Log.d(TAG, "经典蓝牙发现完成，" + classicInterval + "s 后重新开始");
                 // 经典蓝牙发现是单次性的，周期重启
-                scheduler.schedule(() -> startClassicDiscovery(), 5, TimeUnit.SECONDS);
+                scheduler.schedule(() -> startClassicDiscovery(), classicInterval, TimeUnit.SECONDS);
             }
         }
     };
@@ -209,9 +217,20 @@ public class ScanService extends Service {
         if (serverUrl == null || serverUrl.isEmpty()) serverUrl = "http://192.168.1.200:8080";
         if (gatewayId == null || gatewayId.isEmpty()) gatewayId = "gw_android";
 
+        // 读取动态配置
+        rssiThreshold = intent != null ? intent.getIntExtra("rssi_threshold", -95) : -95;
+        stableCount = intent != null ? intent.getIntExtra("stable_count", 1) : 1;
+        classicInterval = intent != null ? intent.getIntExtra("classic_interval", 5) : 5;
+        scanMode = intent != null ? intent.getIntExtra("scan_mode", 0) : 0;
+        classicEnabled = intent != null ? intent.getBooleanExtra("classic_enabled", true) : true;
+        bleEnabled = intent != null ? intent.getBooleanExtra("ble_enabled", true) : true;
+        Log.d(TAG, "配置: rssi=" + rssiThreshold + " stable=" + stableCount
+            + " classicInterval=" + classicInterval + " scanMode=" + scanMode
+            + " classicEnabled=" + classicEnabled + " bleEnabled=" + bleEnabled);
+
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
-        startBleScan();
-        startClassicDiscovery();
+        if (bleEnabled) startBleScan();
+        if (classicEnabled) startClassicDiscovery();
         startBatchReport();
         startHeartbeat();
 
@@ -299,10 +318,16 @@ public class ScanService extends Service {
             }
         };
 
-        ScanSettings settings = new ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0)
-            .build();
+        ScanSettings.Builder settingsBuilder = new ScanSettings.Builder()
+            .setReportDelay(0);
+        if (scanMode == 0) {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY);
+        } else if (scanMode == 1) {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_BALANCED);
+        } else {
+            settingsBuilder.setScanMode(ScanSettings.SCAN_MODE_LOW_POWER);
+        }
+        ScanSettings settings = settingsBuilder.build();
 
         try {
             bleScanner.startScan(null, settings, scanCallback);
@@ -320,15 +345,15 @@ public class ScanService extends Service {
         long ts = System.currentTimeMillis();
 
         // RSSI 过滤：太弱的信号丢弃
-        if (rssi < RSSI_THRESHOLD) {
+        if (rssi < rssiThreshold) {
             return;
         }
 
-        // 稳定性过滤：连续 STABLE_COUNT 次达标才接受
+        // 稳定性过滤：连续 stableCount 次达标才接受
         Integer count = stableCountMap.get(address);
         if (count == null) count = 0;
         count++;
-        if (count < STABLE_COUNT) {
+        if (count < stableCount) {
             stableCountMap.put(address, count);
             return;
         }
