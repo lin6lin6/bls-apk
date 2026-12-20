@@ -350,7 +350,7 @@ public class ScanService extends Service {
         long ts = System.currentTimeMillis();
 
         // 从广播包提取稳定标识（优先），否则回退到 rawMac
-        String stableId = extractStableId(scanRecord, rawMac);
+        String stableId = extractStableId(scanRecord, rawMac, name);
         String mac = stableId;  // 上报用稳定标识
         String raw = rawMac;    // 原始MAC保留参考
 
@@ -393,46 +393,73 @@ public class ScanService extends Service {
 
     /**
      * 从广播包提取稳定标识。
-     * 优先级：Manufacturer Data > Service UUID > rawMac
+     * 优先级：Manufacturer Data（全量）> Service Data（全量）> Service UUID（全量）> 设备名 > rawMac
+     *
+     * 关键改进：
+     * - Manufacturer Data 使用全部字节（非仅前4字节），避免不同设备被误判为同一设备
+     *   覆盖 iBeacon(UUID+major+minor)、Eddystone(namespace+instance)、自定义广播等
+     * - Service Data 使用完整 payload + UUID key
+     * - Service UUID 使用全部 UUID（非仅第一个），多 UUID 组合更唯一
+     * - 设备名作为兜底（比随机 MAC 更稳定，但可能重名）
+     * - 所有列表排序后拼接，保证同一设备每次提取结果一致
      */
-    private String extractStableId(android.bluetooth.le.ScanRecord scanRecord, String rawMac) {
+    private String extractStableId(android.bluetooth.le.ScanRecord scanRecord, String rawMac, String name) {
         if (scanRecord == null) return rawMac;
 
-        // 1. 优先从 Manufacturer Data 提取（最稳定，自定义编码）
+        // 1. Manufacturer Data — 使用全部字节（最稳定、最唯一）
         android.util.SparseArray<byte[]> mfrData = scanRecord.getManufacturerSpecificData();
         if (mfrData != null && mfrData.size() > 0) {
-            // 取第一个非空的 Manufacturer Data
+            StringBuilder sb = new StringBuilder("MFR:");
             for (int i = 0; i < mfrData.size(); i++) {
                 int mfrId = mfrData.keyAt(i);
                 byte[] data = mfrData.valueAt(i);
-                if (data != null && data.length >= 4) {
-                    // 用厂商ID + 前4字节数据作为设备唯一标识
-                    StringBuilder sb = new StringBuilder();
-                    sb.append(String.format("%04x", mfrId));
-                    for (int j = 0; j < Math.min(4, data.length); j++) {
-                        sb.append(String.format("%02x", data[j] & 0xFF));
+                sb.append(String.format("%04x", mfrId));
+                if (data != null) {
+                    for (byte b : data) {
+                        sb.append(String.format("%02x", b & 0xFF));
                     }
-                    return "MFR:" + sb.toString();
                 }
             }
+            return sb.toString();
         }
 
-        // 2. 从 Service UUID 提取
-        if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
-            // 用第一个 Service UUID 作为标识
-            ParcelUuid uuid = scanRecord.getServiceUuids().get(0);
-            return "UUID:" + uuid.getUuid().toString();
-        }
-
-        // 3. 从 Service Data 提取
+        // 2. Service Data — 使用完整 payload + UUID key
         Map<ParcelUuid, byte[]> serviceData = scanRecord.getServiceData();
         if (serviceData != null && !serviceData.isEmpty()) {
-            // 取第一个 Service Data 的 key
-            ParcelUuid key = serviceData.keySet().iterator().next();
-            return "SD:" + key.getUuid().toString();
+            StringBuilder sb = new StringBuilder("SD:");
+            List<ParcelUuid> keys = new ArrayList<>(serviceData.keySet());
+            keys.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+            for (ParcelUuid key : keys) {
+                sb.append(key.getUuid().toString().replace("-", ""));
+                byte[] data = serviceData.get(key);
+                if (data != null) {
+                    for (byte b : data) {
+                        sb.append(String.format("%02x", b & 0xFF));
+                    }
+                }
+                sb.append("|");
+            }
+            return sb.toString();
         }
 
-        // 4. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
+        // 3. Service UUID — 使用全部 UUID（非仅第一个）
+        if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
+            List<ParcelUuid> uuids = new ArrayList<>(scanRecord.getServiceUuids());
+            uuids.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+            StringBuilder sb = new StringBuilder("UUID:");
+            for (ParcelUuid uuid : uuids) {
+                sb.append(uuid.getUuid().toString().replace("-", ""));
+                sb.append("|");
+            }
+            return sb.toString();
+        }
+
+        // 4. 设备名作为兜底（比随机 MAC 更稳定，但可能重名）
+        if (name != null && !name.isEmpty()) {
+            return "NAME:" + name;
+        }
+
+        // 5. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
         return rawMac;
     }
 
