@@ -6,6 +6,7 @@ plugins {
 android {
     namespace 'com.bls.gateway'
     compileSdk 34
+    android.suppressUnsupportedCompileSdk=34
 
     defaultConfig {
         applicationId "com.bls.gateway"
