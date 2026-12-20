@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -48,7 +49,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Log.d("BLS-MAIN", "onCreate 开始");
         setContentView(R.layout.activity_main);
+        Log.d("BLS-MAIN", "setContentView 完成");
 
         tvStatus = findViewById(R.id.tvStatus);
         etServerUrl = findViewById(R.id.etServerUrl);
@@ -57,7 +60,9 @@ public class MainActivity extends AppCompatActivity {
         btnStop = findViewById(R.id.btnStop);
         btnSaveConfig = findViewById(R.id.btnSaveConfig);
         btnExport = findViewById(R.id.btnExport);
+        btnSettings = findViewById(R.id.btnSettings);
         rvScanResults = findViewById(R.id.rvScanResults);
+        Log.d("BLS-MAIN", "findViewById 完成");
 
         // RecyclerView 初始化
         blsConfig = new BlsConfig(this);
@@ -67,8 +72,10 @@ public class MainActivity extends AppCompatActivity {
         });
         rvScanResults.setLayoutManager(new LinearLayoutManager(this));
         rvScanResults.setAdapter(adapter);
+        Log.d("BLS-MAIN", "RecyclerView 初始化完成");
 
         loadConfig();
+        Log.d("BLS-MAIN", "loadConfig 完成");
 
         btnSaveConfig.setOnClickListener(v -> {
             String url = etServerUrl.getText().toString().trim();
