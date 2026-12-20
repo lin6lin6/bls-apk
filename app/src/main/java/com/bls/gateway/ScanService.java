@@ -461,13 +461,26 @@ public class ScanService extends Service {
             return sb.toString();
         }
 
-        // 4. TX Power Level 作为辅助标识
-        //    部分设备无 manufacturer data 但有 TX Power 字段
-        //    （Appearance 字段 ScanRecord 无直接 API，已移除）
+        // 4. TX Power + 可用字段组合（部分设备无 manufacturer data 但有 TX Power）
+        //    单独 TX Power 太弱（很多设备默认 0x00 会误判），组合 Service UUID /
+        //    Appearance / 设备名，提高唯一性；仍不足时回退设备名
         int txPower = scanRecord.getTxPowerLevel();
         if (txPower != Integer.MIN_VALUE) {
             StringBuilder sb = new StringBuilder("TX:");
             sb.append(String.format("%04x", txPower));
+            // 附带 Service UUID（若有），增强区分度
+            if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
+                List<ParcelUuid> uuids = new ArrayList<>(scanRecord.getServiceUuids());
+                uuids.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
+                sb.append("|UUID:");
+                for (ParcelUuid uuid : uuids) {
+                    sb.append(uuid.getUuid().toString().replace("-", "")).append(",");
+                }
+            }
+            // 附带设备名（若非通用名），进一步区分
+            if (name != null && !name.isEmpty() && !isGenericName(name)) {
+                sb.append("|NAME:").append(name);
+            }
             return sb.toString();
         }
 
