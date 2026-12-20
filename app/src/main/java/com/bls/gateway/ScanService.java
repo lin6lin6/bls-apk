@@ -54,6 +54,11 @@ public class ScanService extends Service {
     private static final int RSSI_THRESHOLD = -85;      // RSSI 过滤阈值
     private static final int STABLE_COUNT = 3;          // 连续N次才稳定
 
+    private static final String PREFS_NAME = "bls_config";
+    private static final String KEY_SERVER_URL = "server_url";
+    private static final String KEY_GATEWAY_ID = "gateway_id";
+    private static final String KEY_DEVICE_UUID = "device_uuid";
+
     private String serverUrl = "http://192.168.1.200:8080";
     private String gatewayId = "gw_android";
 
@@ -189,16 +194,45 @@ public class ScanService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "ScanService 启动");
         if (intent != null) {
-            serverUrl = intent.getStringExtra("server_url");
-            gatewayId = intent.getStringExtra("gateway_id");
+            String newServerUrl = intent.getStringExtra("server_url");
+            String newGatewayId = intent.getStringExtra("gateway_id");
+            // 持久化配置：只在非空时覆盖
+            var prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            if (newServerUrl != null && !newServerUrl.isEmpty()) {
+                serverUrl = newServerUrl;
+                prefs.edit().putString(KEY_SERVER_URL, serverUrl).apply();
+            } else {
+                serverUrl = prefs.getString(KEY_SERVER_URL, "http://192.168.1.200:8080");
+            }
+            if (newGatewayId != null && !newGatewayId.isEmpty()) {
+                gatewayId = newGatewayId;
+                prefs.edit().putString(KEY_GATEWAY_ID, gatewayId).apply();
+            } else {
+                // 恢复持久化的 gateway_id，若无则用 UUID 生成
+                String savedGid = prefs.getString(KEY_GATEWAY_ID, null);
+                if (savedGid != null) {
+                    gatewayId = savedGid;
+                } else {
+                    String uuid = prefs.getString(KEY_DEVICE_UUID, null);
+                    if (uuid == null) {
+                        uuid = java.util.UUID.randomUUID().toString();
+                        prefs.edit().putString(KEY_DEVICE_UUID, uuid).apply();
+                    }
+                    gatewayId = "gw_" + uuid.substring(0, 8);
+                    prefs.edit().putString(KEY_GATEWAY_ID, gatewayId).apply();
+                }
+            }
             // 标注数据同步
             String labelsJson = intent.getStringExtra("labels");
             if (labelsJson != null) {
                 parseLabels(labelsJson);
             }
+        } else {
+            // intent==null（系统重建服务）：从持久化恢复
+            var prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            serverUrl = prefs.getString(KEY_SERVER_URL, "http://192.168.1.200:8080");
+            gatewayId = prefs.getString(KEY_GATEWAY_ID, "gw_android");
         }
-        if (serverUrl == null || serverUrl.isEmpty()) serverUrl = "http://192.168.1.200:8080";
-        if (gatewayId == null || gatewayId.isEmpty()) gatewayId = "gw_android";
 
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
         startBleScan();

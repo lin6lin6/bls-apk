@@ -34,6 +34,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "bls_config";
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_GATEWAY_ID = "gateway_id";
+    private static final String KEY_DEVICE_UUID = "device_uuid";
     private static final String KEY_LABELS = "labels";
 
     private TextView tvStatus;
@@ -88,10 +89,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void loadConfig() {
-        String url = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            .getString(KEY_SERVER_URL, "http://192.168.1.200:8080");
-        String gid = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            .getString(KEY_GATEWAY_ID, "gw_android");
+        var prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        // 稳定标识：首次启动自动生成 UUID，重装/重启不丢
+        String uuid = prefs.getString(KEY_DEVICE_UUID, null);
+        if (uuid == null) {
+            uuid = java.util.UUID.randomUUID().toString();
+            prefs.edit().putString(KEY_DEVICE_UUID, uuid).apply();
+        }
+        String url = prefs.getString(KEY_SERVER_URL, "http://192.168.1.200:8080");
+        // 默认网关 ID 用 UUID，用户可手动覆盖
+        String gid = prefs.getString(KEY_GATEWAY_ID, "gw_" + uuid.substring(0, 8));
         etServerUrl.setText(url);
         etGatewayId.setText(gid);
     }
