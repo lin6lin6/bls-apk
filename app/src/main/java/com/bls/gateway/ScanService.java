@@ -654,9 +654,10 @@ public class ScanService extends Service {
             File dir = getExternalFilesDir(null);
             if (dir == null) dir = getFilesDir();
             File csvFile = new File(dir, "bls_scan_export.csv");
-            FileWriter fw = new FileWriter(csvFile, true);
-            fw.write(sb.toString());
-            fw.close();
+            java.io.BufferedWriter writer = new java.io.BufferedWriter(new java.io.FileWriter(csvFile, true));
+            writer.write(sb.toString());
+            writer.flush();
+            writer.close();
         } catch (Exception ignored) {}
         return sb.toString();
     }

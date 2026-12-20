@@ -25,6 +25,7 @@ public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
 
     private final List<ScanResult> results = new ArrayList<>();
     private final OnItemClickListener listener;
+    private int sortMode = 0; // 0=RSSI降序 1=RSSI升序 2=名称A-Z 3=名称Z-A
 
     public interface OnItemClickListener {
         void onItemClick(ScanResult result, int position);
@@ -34,9 +35,15 @@ public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
         this.listener = listener;
     }
 
+    public void setSortMode(int mode) {
+        this.sortMode = mode;
+        notifyDataSetChanged();
+    }
+
     public void updateResults(List<ScanResult> newResults) {
         results.clear();
         results.addAll(newResults);
+        sortResults();
         notifyDataSetChanged();
     }
 
@@ -47,6 +54,31 @@ public class ScanAdapter extends RecyclerView.Adapter<ScanAdapter.ViewHolder> {
                 notifyItemChanged(i);
                 return;
             }
+        }
+    }
+
+    private void sortResults() {
+        switch (sortMode) {
+            case 0: // RSSI 降序
+                results.sort((a, b) -> Integer.compare(b.rssi, a.rssi));
+                break;
+            case 1: // RSSI 升序
+                results.sort((a, b) -> Integer.compare(a.rssi, b.rssi));
+                break;
+            case 2: // 名称 A-Z
+                results.sort((a, b) -> {
+                    String na = a.name != null ? a.name : "未知设备";
+                    String nb = b.name != null ? b.name : "未知设备";
+                    return na.compareToIgnoreCase(nb);
+                });
+                break;
+            case 3: // 名称 Z-A
+                results.sort((a, b) -> {
+                    String na = a.name != null ? a.name : "未知设备";
+                    String nb = b.name != null ? b.name : "未知设备";
+                    return nb.compareToIgnoreCase(na);
+                });
+                break;
         }
     }
 

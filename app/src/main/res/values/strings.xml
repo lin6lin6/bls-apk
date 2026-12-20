@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">BLS网关</string>
+    <string-array name="sort_modes">
+        <item>RSSI 降序</item>
+        <item>RSSI 升序</item>
+        <item>名称 A-Z</item>
+        <item>名称 Z-A</item>
+    </string-array>
 </resources>

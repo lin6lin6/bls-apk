@@ -47,6 +47,8 @@ public class MainActivity extends AppCompatActivity {
     private ScanAdapter adapter;
     private java.util.Timer pollTimer;
     private BlsConfig blsConfig;
+    private android.widget.Spinner spSortMode;
+    private static final String[] SORT_LABELS = {"RSSI 降序", "RSSI 升序", "名称 A-Z", "名称 Z-A"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +68,22 @@ public class MainActivity extends AppCompatActivity {
         btnSettings = findViewById(R.id.btnSettings);
         rvScanResults = findViewById(R.id.rvScanResults);
         Log.d("BLS-MAIN", "findViewById 完成");
+
+        // 排序模式下拉框
+        spSortMode = findViewById(R.id.spSortMode);
+        android.widget.ArrayAdapter<String> sortAdapter = new android.widget.ArrayAdapter<>(this,
+            android.R.layout.simple_spinner_dropdown_item, SORT_LABELS);
+        spSortMode.setAdapter(sortAdapter);
+        spSortMode.setSelection(0); // 默认 RSSI 降序
+        spSortMode.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                adapter.setSortMode(position);
+            }
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        Log.d("BLS-MAIN", "排序模式初始化完成");
 
         // RecyclerView 初始化
         blsConfig = new BlsConfig(this);
@@ -277,20 +295,28 @@ public class MainActivity extends AppCompatActivity {
     private void exportScanData() {
         String csv = ScanServiceHolder.exportCsv();
         if (csv == null || csv.trim().isEmpty()) {
-            Toast.makeText(this, "无扫描数据可导出", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "无扫描数据可导出，请先开始扫描", Toast.LENGTH_SHORT).show();
             return;
         }
         File file = null;
         try {
+            // 优先用外部存储目录，失败则用内部存储
             File dir = getExternalFilesDir(null);
             if (dir == null) dir = getFilesDir();
+            if (dir == null) {
+                Toast.makeText(this, "存储目录不可用", Toast.LENGTH_SHORT).show();
+                return;
+            }
             String fileName = "bls_scan_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
             file = new File(dir, fileName);
-            FileWriter fw = new FileWriter(file);
-            fw.write(csv);
-            fw.close();
+            // 用 BufferedWriter 确保写入完成并正确关闭
+            java.io.BufferedWriter writer = new java.io.BufferedWriter(new java.io.FileWriter(file));
+            writer.write(csv);
+            writer.flush();
+            writer.close();
 
             Toast.makeText(this, "已导出: " + file.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            Log.d("BLS-Export", "导出成功: " + file.getAbsolutePath() + " size=" + file.length());
 
             // 用 FileProvider 生成 content:// URI（Android 7+ 必须）
             android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
@@ -302,8 +328,8 @@ public class MainActivity extends AppCompatActivity {
             shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(shareIntent, "分享扫描数据"));
         } catch (Exception e) {
+            Log.e("BLS-Export", "导出异常: " + e.getMessage(), e);
             Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-            Log.e("BLS-Export", "导出异常", e);
         }
     }
 
