@@ -212,11 +212,17 @@ public class MainActivity extends AppCompatActivity {
     private void showLabelDialog(ScanAdapter.ScanResult result) {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("标注设备");
-        String macDisplay = result.mac;
+        StringBuilder msg = new StringBuilder();
+        msg.append("稳定标识: ").append(result.mac).append("\n");
+        msg.append("指纹: ").append(result.fingerprint != null ? result.fingerprint : "无").append("\n");
+        msg.append("名称: ").append(result.name != null ? result.name : "未知");
         if (result.rawMac != null && !result.rawMac.equals(result.mac)) {
-            macDisplay += "\n原始MAC: " + result.rawMac + "（随机地址，仅参考）";
+            msg.append("\n原始MAC: ").append(result.rawMac).append("（随机地址，仅参考）");
         }
-        builder.setMessage("稳定标识: " + result.mac + "\n名称: " + (result.name != null ? result.name : "未知"));
+        if (result.payloadChanged) {
+            msg.append("\n⚠️ 载荷已变化（设备广播数据已改变）");
+        }
+        builder.setMessage(msg.toString());
 
         final EditText input = new EditText(this);
         input.setHint("输入人员名称（如：张三）");

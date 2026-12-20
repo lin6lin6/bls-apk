@@ -78,6 +78,9 @@ public class ScanService extends Service {
     private int scanRetryCount = 0;
     private static final int MAX_SCAN_RETRIES = 5;
 
+    // 设备指纹管理器（稳定标识 → 短指纹持久化）
+    private DeviceFingerprint deviceFingerprint;
+
     // 设备稳定计数：mac → 连续RSSI达标次数
     private final Map<String, Integer> stableCountMap = new ConcurrentHashMap<>();
     // 批量缓冲：mac → ScanItem
@@ -91,13 +94,15 @@ public class ScanService extends Service {
 
     static class ScanItem {
         String mac;          // 稳定标识（广播包提取，非随机MAC）
+        String fingerprint;  // 短指纹（8位hex，用于服务端关联）
         String rawMac;       // 原始MAC（随机，仅参考）
         String name;
         int rssi;
         long ts;
         String personName; // 标注的人员名
-        ScanItem(String mac, String rawMac, String name, int rssi, long ts) {
-            this.mac = mac; this.rawMac = rawMac; this.name = name; this.rssi = rssi; this.ts = ts;
+        boolean payloadChanged; // 载荷是否变化
+        ScanItem(String mac, String fingerprint, String rawMac, String name, int rssi, long ts) {
+            this.mac = mac; this.fingerprint = fingerprint; this.rawMac = rawMac; this.name = name; this.rssi = rssi; this.ts = ts;
         }
     }
 
@@ -118,6 +123,7 @@ public class ScanService extends Service {
         super.onCreate();
         Log.d(TAG, "ScanService 创建");
         scheduler = Executors.newScheduledThreadPool(2);
+        deviceFingerprint = new DeviceFingerprint(this);
 
         BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm != null) bluetoothAdapter = bm.getAdapter();
@@ -354,6 +360,11 @@ public class ScanService extends Service {
         String mac = stableId;  // 上报用稳定标识
         String raw = rawMac;    // 原始MAC保留参考
 
+        // 注册设备指纹（短指纹 + 持久化 + 载荷变化检测）
+        String payload = scanRecord != null ? scanRecord.toString() : "";
+        DeviceFingerprint.FingerprintInfo fpInfo = deviceFingerprint.register(stableId, raw, name, payload);
+        String fingerprint = fpInfo.fingerprint;
+
         // RSSI 过滤：太弱的信号丢弃
         if (rssi < rssiThreshold) {
             return;
@@ -370,8 +381,9 @@ public class ScanService extends Service {
         stableCountMap.put(mac, count);
 
         scanCount++;
-        ScanItem item = new ScanItem(mac, raw, name, rssi, ts);
+        ScanItem item = new ScanItem(mac, fingerprint, raw, name, rssi, ts);
         item.personName = labelMap.get(mac);
+        item.payloadChanged = fpInfo.payloadChanged;
         batchBuffer.put(mac, item);
 
         // 更新最近结果列表（供UI）
@@ -387,8 +399,9 @@ public class ScanService extends Service {
             if (!found) latestResults.add(item);
         }
 
-        Log.d(TAG, "扫描到设备: stable=" + mac + " raw=" + raw + " RSSI=" + rssi + " name=" + name
-            + (item.personName != null ? " [" + item.personName + "]" : ""));
+        Log.d(TAG, "扫描到设备: fp=" + fingerprint + " stable=" + mac + " raw=" + raw + " RSSI=" + rssi + " name=" + name
+            + (item.personName != null ? " [" + item.personName + "]" : "")
+            + (fpInfo.payloadChanged ? " [载荷变化]" : ""));
     }
 
     /**
@@ -562,15 +575,17 @@ public class ScanService extends Service {
     /** 导出扫描数据为 CSV */
     public String exportCsv() {
         StringBuilder sb = new StringBuilder();
-        sb.append("稳定标识,原始MAC,名称,RSSI,时间戳,标注\n");
+        sb.append("稳定标识,指纹,原始MAC,名称,RSSI,时间戳,标注,载荷变化\n");
         synchronized (latestResults) {
             for (ScanItem item : latestResults) {
                 sb.append(item.mac).append(",")
+                  .append(item.fingerprint).append(",")
                   .append(item.rawMac != null ? item.rawMac : "").append(",")
                   .append(item.name != null ? item.name.replace(",", " ") : "").append(",")
                   .append(item.rssi).append(",")
                   .append(item.ts).append(",")
-                  .append(item.personName != null ? item.personName : "").append("\n");
+                  .append(item.personName != null ? item.personName : "").append(",")
+                  .append(item.payloadChanged ? "是" : "否").append("\n");
             }
         }
         // 同时追加写入日志文件（持久化备份）
@@ -634,8 +649,10 @@ public class ScanService extends Service {
                 ScanItem it = items.get(i);
                 if (i > 0) sb.append(",");
                 sb.append("{\"mac\":\"").append(it.mac)
+                  .append("\",\"fingerprint\":\"").append(it.fingerprint)
                   .append("\",\"rssi\":").append(it.rssi)
-                  .append(",\"ts\":").append(it.ts).append("}");
+                  .append(",\"ts\":").append(it.ts)
+                  .append(",\"payload_changed\":").append(it.payloadChanged).append("}");
             }
             sb.append("]}");
 
