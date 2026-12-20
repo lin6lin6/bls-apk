@@ -52,7 +52,6 @@ jobs:
           ./gradlew --version 2>&1 || true
           echo "=== Build start ==="
           ./gradlew assembleDebug --stacktrace 2>&1 | tee gradle-build.log
-        continue-on-error: true
 
       - name: Upload failure logs
         if: steps.build.outcome == 'failure'
