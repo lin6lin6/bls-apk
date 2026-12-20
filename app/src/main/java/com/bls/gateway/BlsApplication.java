@@ -55,7 +55,7 @@ public class BlsApplication extends Application {
             + " device=" + Build.MODEL + " api=" + Build.VERSION.SDK_INT);
 
         // 接管全局未捕获异常
-        Thread defaultHandler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.UncaughtExceptionHandler defaultHandler = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             Log.e(TAG, "未捕获异常（闪退）", throwable);
             String stack = stackTraceToString(throwable);
