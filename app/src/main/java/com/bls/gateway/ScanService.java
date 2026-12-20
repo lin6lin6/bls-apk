@@ -198,6 +198,7 @@ public class ScanService extends Service {
             }
         } catch (SecurityException e) {
             Log.e(TAG, "经典蓝牙发现权限不足: " + e.getMessage());
+            updateNotification("⚠️ 经典蓝牙扫描失败: " + e.getMessage());
         }
     }
 
@@ -306,6 +307,7 @@ public class ScanService extends Service {
             @Override
             public void onScanFailed(int errorCode) {
                 Log.e(TAG, "扫描失败: " + errorCode);
+                updateNotification("⚠️ BLE 扫描失败 code=" + errorCode);
                 if (scanRetryCount < MAX_SCAN_RETRIES) {
                     scanRetryCount++;
                     scheduler.schedule(() -> {
@@ -336,6 +338,7 @@ public class ScanService extends Service {
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
         } catch (Exception e) {
             Log.e(TAG, "startScan 异常: " + e.getMessage());
+            updateNotification("⚠️ BLE 扫描失败: " + e.getMessage());
         }
     }
 
