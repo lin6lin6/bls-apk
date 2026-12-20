@@ -461,19 +461,13 @@ public class ScanService extends Service {
             return sb.toString();
         }
 
-        // 4. TX Power Level + Appearance 作为辅助标识
-        //    部分设备无 manufacturer data 但有 TX Power 和 Appearance 字段
+        // 4. TX Power Level 作为辅助标识
+        //    部分设备无 manufacturer data 但有 TX Power 字段
+        //    （Appearance 字段 ScanRecord 无直接 API，已移除）
         int txPower = scanRecord.getTxPowerLevel();
-        int appearance = scanRecord.getAppearance();
-        if (txPower != Integer.MIN_VALUE || appearance != 0) {
+        if (txPower != Integer.MIN_VALUE) {
             StringBuilder sb = new StringBuilder("TX:");
-            if (txPower != Integer.MIN_VALUE) {
-                sb.append(String.format("%04x", txPower));
-            } else {
-                sb.append("xxxx");
-            }
-            sb.append(":");
-            sb.append(String.format("%04x", appearance));
+            sb.append(String.format("%04x", txPower));
             return sb.toString();
         }
 
