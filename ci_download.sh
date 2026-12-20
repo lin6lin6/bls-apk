@@ -11,7 +11,7 @@ REPO="lin6lin6/bls-apk"
 BRANCH="bls-apk"
 TOKEN="${GITHUB_TOKEN:-}"
 COMMIT_MSG="${1:-$(date '+%Y-%m-%d %H:%M')}"
-WORKDIR="/root/.picoclaw/workspace/bls/apk"
+WORKDIR="/root/.picoclaw/workspace/bls-apk"
 
 error() { echo "❌ $*" >&2; exit 1; }
 
