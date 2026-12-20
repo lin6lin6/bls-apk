@@ -58,9 +58,12 @@ public class ScanService extends Service {
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_GATEWAY_ID = "gateway_id";
     private static final String KEY_DEVICE_UUID = "device_uuid";
+    private static final String KEY_LIST_HIDDEN_THRESHOLD = "list_hidden_threshold";
 
     private String serverUrl = "http://192.168.1.200:8080";
     private String gatewayId = "gw_android";
+    // 列表隐藏阈值：低于该值的设备不在实时列表显示，默认不过滤
+    private volatile int listHiddenThreshold = Integer.MIN_VALUE;
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bleScanner;
@@ -227,11 +230,19 @@ public class ScanService extends Service {
             if (labelsJson != null) {
                 parseLabels(labelsJson);
             }
+            // 列表隐藏阈值：RSSI 低于该 dBm 值的设备不在列表显示
+            int hiddenThreshold = intent.getIntExtra("list_hidden_threshold", Integer.MIN_VALUE);
+            if (hiddenThreshold != Integer.MIN_VALUE) {
+                listHiddenThreshold = hiddenThreshold;
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit().putInt(KEY_LIST_HIDDEN_THRESHOLD, listHiddenThreshold).apply();
+            }
         } else {
             // intent==null（系统重建服务）：从持久化恢复
             var prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             serverUrl = prefs.getString(KEY_SERVER_URL, "http://192.168.1.200:8080");
             gatewayId = prefs.getString(KEY_GATEWAY_ID, "gw_android");
+            listHiddenThreshold = prefs.getInt(KEY_LIST_HIDDEN_THRESHOLD, Integer.MIN_VALUE);
         }
 
         startForeground(NOTIFICATION_ID, buildNotification("BLS 扫描运行中"));
@@ -338,10 +349,15 @@ public class ScanService extends Service {
         }
     }
 
-    /** 处理单条扫描结果：RSSI 过滤 + 稳定性过滤 + 入缓冲 */
+    /** 处理单条扫描结果：阈值过滤 + 稳定性过滤 + 入缓冲 */
     private void processScanResult(String address, String name, int rssi) {
         if (name == null) name = "未知设备";
         long ts = System.currentTimeMillis();
+
+        // 列表隐藏阈值：低于该 dBm 值的设备直接丢弃（不显示、不上报）
+        if (listHiddenThreshold != Integer.MIN_VALUE && rssi < listHiddenThreshold) {
+            return;
+        }
 
         // RSSI 过滤：太弱的信号丢弃
         if (rssi < RSSI_THRESHOLD) {
@@ -380,11 +396,20 @@ public class ScanService extends Service {
             + (item.personName != null ? " [" + item.personName + "]" : ""));
     }
 
-    /** 供 UI 轮询获取最近扫描结果 */
+    /** 供 UI 轮询获取最近扫描结果（已按列表隐藏阈值过滤显示） */
     public List<ScanItem> getLatestResults() {
         synchronized (latestResults) {
-            return new ArrayList<>(latestResults);
+            List<ScanItem> visible = new ArrayList<>();
+            for (ScanItem item : latestResults) {
+                if (item.rssi >= listHiddenThreshold) visible.add(item);
+            }
+            return visible;
         }
+    }
+
+    /** 获取列表隐藏阈值（供 UI 显示当前设置） */
+    public int getListHiddenThreshold() {
+        return listHiddenThreshold;
     }
 
     /** 设置标注 */

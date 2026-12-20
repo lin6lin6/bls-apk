@@ -36,9 +36,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_GATEWAY_ID = "gateway_id";
     private static final String KEY_DEVICE_UUID = "device_uuid";
     private static final String KEY_LABELS = "labels";
+    private static final String KEY_LIST_HIDDEN_THRESHOLD = "list_hidden_threshold";
 
     private TextView tvStatus;
-    private EditText etServerUrl, etGatewayId;
+    private EditText etServerUrl, etGatewayId, etHiddenThreshold;
     private Button btnStart, btnStop, btnSaveConfig, btnExport;
     private RecyclerView rvScanResults;
     private ScanAdapter adapter;
@@ -52,6 +53,7 @@ public class MainActivity extends AppCompatActivity {
         tvStatus = findViewById(R.id.tvStatus);
         etServerUrl = findViewById(R.id.etServerUrl);
         etGatewayId = findViewById(R.id.etGatewayId);
+        etHiddenThreshold = findViewById(R.id.etHiddenThreshold);
         btnStart = findViewById(R.id.btnStart);
         btnStop = findViewById(R.id.btnStop);
         btnSaveConfig = findViewById(R.id.btnSaveConfig);
@@ -101,6 +103,9 @@ public class MainActivity extends AppCompatActivity {
         String gid = prefs.getString(KEY_GATEWAY_ID, "gw_" + uuid.substring(0, 8));
         etServerUrl.setText(url);
         etGatewayId.setText(gid);
+        // 列表隐藏阈值：留空 = 不隐藏
+        String hidden = prefs.getString(KEY_LIST_HIDDEN_THRESHOLD, "");
+        etHiddenThreshold.setText(hidden);
     }
 
     private void saveConfig(String url, String gid) {
@@ -109,6 +114,17 @@ public class MainActivity extends AppCompatActivity {
             .putString(KEY_SERVER_URL, url)
             .putString(KEY_GATEWAY_ID, gid)
             .apply();
+    }
+
+    /** 读取列表隐藏阈值：留空返回 Integer.MIN_VALUE（不过滤），否则解析为 dBm 值 */
+    private int getHiddenThreshold() {
+        String text = etHiddenThreshold.getText().toString().trim();
+        if (text.isEmpty()) return Integer.MIN_VALUE;
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            return Integer.MIN_VALUE;
+        }
     }
 
     private boolean checkPermissions() {
@@ -159,6 +175,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("server_url", url);
         intent.putExtra("gateway_id", gid);
         intent.putExtra("labels", labelsJson);
+        intent.putExtra("list_hidden_threshold", getHiddenThreshold());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent);
         } else {
