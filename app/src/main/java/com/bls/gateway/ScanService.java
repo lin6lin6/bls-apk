@@ -393,37 +393,43 @@ public class ScanService extends Service {
 
     /**
      * 从广播包提取稳定标识。
-     * 优先级：Manufacturer Data（全量）> Service Data（全量）> Service UUID（全量）> 设备名 > rawMac
+     * 优先级：Manufacturer Data（全量+排序）> Service Data（全量+排序）>
+     *         Service UUID（全量+排序）> TX Power + Appearance > 设备名 > rawMac
      *
      * 关键改进：
-     * - Manufacturer Data 使用全部字节（非仅前4字节），避免不同设备被误判为同一设备
+     * - Manufacturer Data 使用全部字节 + 按 ID 排序，避免不同设备被误判
      *   覆盖 iBeacon(UUID+major+minor)、Eddystone(namespace+instance)、自定义广播等
-     * - Service Data 使用完整 payload + UUID key
+     * - Service Data 使用完整 payload + UUID key，UUID 和 data 之间用 ":" 分隔
      * - Service UUID 使用全部 UUID（非仅第一个），多 UUID 组合更唯一
-     * - 设备名作为兜底（比随机 MAC 更稳定，但可能重名）
+     * - TX Power Level + Appearance 作为辅助标识（部分设备无 manufacturer data 但有这两个字段）
+     * - 设备名作为兜底（过滤通用名如"未知设备"，比随机 MAC 更稳定，但可能重名）
      * - 所有列表排序后拼接，保证同一设备每次提取结果一致
      */
     private String extractStableId(android.bluetooth.le.ScanRecord scanRecord, String rawMac, String name) {
         if (scanRecord == null) return rawMac;
 
-        // 1. Manufacturer Data — 使用全部字节（最稳定、最唯一）
+        // 1. Manufacturer Data — 使用全部字节 + 按 ID 排序（最稳定、最唯一）
         android.util.SparseArray<byte[]> mfrData = scanRecord.getManufacturerSpecificData();
         if (mfrData != null && mfrData.size() > 0) {
             StringBuilder sb = new StringBuilder("MFR:");
-            for (int i = 0; i < mfrData.size(); i++) {
-                int mfrId = mfrData.keyAt(i);
-                byte[] data = mfrData.valueAt(i);
-                sb.append(String.format("%04x", mfrId));
+            // 按 manufacturer ID 排序，保证确定性
+            int[] keys = new int[mfrData.size()];
+            for (int i = 0; i < mfrData.size(); i++) keys[i] = mfrData.keyAt(i);
+            java.util.Arrays.sort(keys);
+            for (int key : keys) {
+                byte[] data = mfrData.get(key);
+                sb.append(String.format("%04x", key));
                 if (data != null) {
                     for (byte b : data) {
                         sb.append(String.format("%02x", b & 0xFF));
                     }
                 }
+                sb.append(":");  // 分隔符，避免不同 manufacturer data 混淆
             }
             return sb.toString();
         }
 
-        // 2. Service Data — 使用完整 payload + UUID key
+        // 2. Service Data — 使用完整 payload + UUID key，UUID 和 data 之间用 ":" 分隔
         Map<ParcelUuid, byte[]> serviceData = scanRecord.getServiceData();
         if (serviceData != null && !serviceData.isEmpty()) {
             StringBuilder sb = new StringBuilder("SD:");
@@ -431,18 +437,19 @@ public class ScanService extends Service {
             keys.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
             for (ParcelUuid key : keys) {
                 sb.append(key.getUuid().toString().replace("-", ""));
+                sb.append(":");  // UUID 和 data 之间用 ":" 分隔
                 byte[] data = serviceData.get(key);
                 if (data != null) {
                     for (byte b : data) {
                         sb.append(String.format("%02x", b & 0xFF));
                     }
                 }
-                sb.append("|");
+                sb.append("|");  // 不同 service 之间用 "|" 分隔
             }
             return sb.toString();
         }
 
-        // 3. Service UUID — 使用全部 UUID（非仅第一个）
+        // 3. Service UUID — 使用全部 UUID（非仅第一个），排序保证确定性
         if (scanRecord.getServiceUuids() != null && !scanRecord.getServiceUuids().isEmpty()) {
             List<ParcelUuid> uuids = new ArrayList<>(scanRecord.getServiceUuids());
             uuids.sort((a, b) -> a.getUuid().compareTo(b.getUuid()));
@@ -454,13 +461,41 @@ public class ScanService extends Service {
             return sb.toString();
         }
 
-        // 4. 设备名作为兜底（比随机 MAC 更稳定，但可能重名）
-        if (name != null && !name.isEmpty()) {
+        // 4. TX Power Level + Appearance 作为辅助标识
+        //    部分设备无 manufacturer data 但有 TX Power 和 Appearance 字段
+        int txPower = scanRecord.getTxPowerLevel();
+        int appearance = scanRecord.getAppearance();
+        if (txPower != Integer.MIN_VALUE || appearance != 0) {
+            StringBuilder sb = new StringBuilder("TX:");
+            if (txPower != Integer.MIN_VALUE) {
+                sb.append(String.format("%04x", txPower));
+            } else {
+                sb.append("xxxx");
+            }
+            sb.append(":");
+            sb.append(String.format("%04x", appearance));
+            return sb.toString();
+        }
+
+        // 5. 设备名作为兜底（过滤通用名，比随机 MAC 更稳定，但可能重名）
+        if (name != null && !name.isEmpty() && !isGenericName(name)) {
             return "NAME:" + name;
         }
 
-        // 5. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
+        // 6. 回退到 rawMac（安卓 6+ 为随机地址，仅作兜底）
         return rawMac;
+    }
+
+    /** 判断是否为通用设备名（不应作为稳定标识） */
+    private boolean isGenericName(String name) {
+        if (name == null || name.isEmpty()) return true;
+        String lower = name.toLowerCase(Locale.getDefault());
+        return lower.equals("未知设备") || lower.equals("unknown device")
+            || lower.equals("未命名设备") || lower.equals("unnamed device")
+            || lower.equals("android") || lower.equals("设备")
+            || lower.equals("device") || lower.equals("ble device")
+            || lower.equals("bluetooth device") || lower.equals("ble")
+            || lower.equals("蓝牙设备") || lower.equals("未知");
     }
 
     /** 供 UI 轮询获取最近扫描结果 */
