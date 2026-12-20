@@ -3,6 +3,7 @@ package com.bls.gateway;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
@@ -10,9 +11,10 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -20,11 +22,16 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import java.io.File;
+import java.io.FileWriter;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -55,6 +62,9 @@ public class ScanService extends Service {
     // 批量缓冲：mac → ScanItem
     private final Map<String, ScanItem> batchBuffer = new ConcurrentHashMap<>();
 
+    // 本地日志文件，方便 adb pull 排查
+    private File logFile;
+
     static class ScanItem {
         String mac;
         String name;
@@ -63,6 +73,18 @@ public class ScanService extends Service {
         ScanItem(String mac, String name, int rssi, long ts) {
             this.mac = mac; this.name = name; this.rssi = rssi; this.ts = ts;
         }
+    }
+
+    private void logToFile(String msg) {
+        try {
+            if (logFile == null) {
+                logFile = new File(getExternalFilesDir(null), "bls_scan.log");
+            }
+            FileWriter fw = new FileWriter(logFile, true);
+            fw.write(new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date())
+                + " " + msg + "\n");
+            fw.close();
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -81,7 +103,26 @@ public class ScanService extends Service {
         }
 
         createNotificationChannel();
+
+        // 注册蓝牙状态变化广播，蓝牙开启后自动恢复扫描
+        IntentFilter btFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        registerReceiver(btStateReceiver, btFilter);
     }
+
+    private final BroadcastReceiver btStateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                if (state == BluetoothAdapter.STATE_ON) {
+                    Log.d(TAG, "蓝牙已开启，恢复扫描");
+                    logToFile("蓝牙已开启，恢复扫描");
+                    scanRetryCount = 0;
+                    startBleScan();
+                }
+            }
+        }
+    };
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -127,14 +168,11 @@ public class ScanService extends Service {
             + " state=" + bluetoothAdapter.getState());
 
         if (!bluetoothAdapter.isEnabled()) {
-            Log.e(TAG, "蓝牙未开启，尝试启用...");
-            // 尝试启用蓝牙
-            Intent enableBtIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
-            enableBtIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(enableBtIntent);
-            // 延迟重试
-            scanRetryCount++;
-            scheduler.schedule(this::startBleScan, 3, TimeUnit.SECONDS);
+            Log.e(TAG, "蓝牙未开启，通知用户手动开启");
+            logToFile("蓝牙未开启，等待用户手动开启");
+            updateNotification("⚠️ 请手动开启手机蓝牙，开启后自动恢复扫描");
+            // 不再尝试 startActivity（Service 上下文会静默失败）
+            // 蓝牙开启后由 btStateReceiver 自动恢复
             return;
         }
 
@@ -216,9 +254,11 @@ public class ScanService extends Service {
         try {
             bleScanner.startScan(null, settings, scanCallback);
             Log.d(TAG, "BLE 扫描已启动 (scanMode=LOW_LATENCY, reportDelay=0)");
+            logToFile("BLE 扫描已启动 scanMode=LOW_LATENCY reportDelay=0");
             updateNotification("扫描运行中 · 已发现 " + scanCount + " 个设备");
         } catch (Exception e) {
             Log.e(TAG, "startScan 异常: " + e.getMessage(), e);
+            logToFile("startScan 异常: " + e.getMessage());
             updateNotification("扫描启动异常: " + e.getMessage());
         }
     }
@@ -298,20 +338,28 @@ public class ScanService extends Service {
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "BLS 扫描服务", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID, "BLS 扫描服务", NotificationManager.IMPORTANCE_HIGH
             );
             channel.setDescription("蓝牙网关扫描服务");
+            channel.enableVibration(false);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(channel);
         }
     }
 
     private Notification buildNotification(String text) {
+        Intent notifIntent = new Intent(this, MainActivity.class);
+        notifIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+            this, 0, notifIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_IMMUTABLE : 0)
+        );
         return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("BLS 蓝牙网关")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
+            .setContentIntent(pendingIntent)
             .build();
     }
 
@@ -326,6 +374,7 @@ public class ScanService extends Service {
     public void onDestroy() {
         super.onDestroy();
         Log.d(TAG, "ScanService 销毁");
+        try { unregisterReceiver(btStateReceiver); } catch (Exception ignored) {}
         if (bleScanner != null && scanCallback != null) {
             bleScanner.stopScan(scanCallback);
         }
