@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.util.Log;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -250,24 +251,30 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "无扫描数据可导出", Toast.LENGTH_SHORT).show();
             return;
         }
+        File file = null;
         try {
             File dir = getExternalFilesDir(null);
             if (dir == null) dir = getFilesDir();
             String fileName = "bls_scan_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
-            File file = new File(dir, fileName);
+            file = new File(dir, fileName);
             FileWriter fw = new FileWriter(file);
             fw.write(csv);
             fw.close();
 
             Toast.makeText(this, "已导出: " + file.getAbsolutePath(), Toast.LENGTH_LONG).show();
-            // 尝试用系统分享
+
+            // 用 FileProvider 生成 content:// URI（Android 7+ 必须）
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                this, getPackageName() + ".fileprovider", file);
+
             Intent shareIntent = new Intent(Intent.ACTION_SEND);
             shareIntent.setType("text/csv");
-            shareIntent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(file));
+            shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
             shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(shareIntent, "分享扫描数据"));
         } catch (Exception e) {
             Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Log.e("BLS-Export", "导出异常", e);
         }
     }
 

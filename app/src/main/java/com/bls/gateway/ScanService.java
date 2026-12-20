@@ -396,13 +396,15 @@ public class ScanService extends Service {
             + (item.personName != null ? " [" + item.personName + "]" : ""));
     }
 
-    /** 供 UI 轮询获取最近扫描结果（已按列表隐藏阈值过滤显示） */
+    /** 供 UI 轮询获取最近扫描结果（已按列表隐藏阈值过滤显示，按 RSSI 降序排序） */
     public List<ScanItem> getLatestResults() {
         synchronized (latestResults) {
             List<ScanItem> visible = new ArrayList<>();
             for (ScanItem item : latestResults) {
                 if (item.rssi >= listHiddenThreshold) visible.add(item);
             }
+            // 按 RSSI 降序排序（信号强的排前面）
+            visible.sort((a, b) -> Integer.compare(b.rssi, a.rssi));
             return visible;
         }
     }
